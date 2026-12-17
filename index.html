@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<title>BPI 睡眠分析</title>
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=3">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=3">
-<link rel="manifest" href="manifest.webmanifest?v=3">
+<title>BPI 睡眠分析 DEV</title>
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=4">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=4">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=4">
+<link rel="manifest" href="manifest.webmanifest?v=4">
 <meta name="apple-mobile-web-app-title" content="BPI睡眠DEV">
 <meta name="theme-color" content="#1b2350">
 
@@ -1131,7 +1131,7 @@ function fixNightStart(n) {
 // ---------- state ----------
 // ---------- 利用者（人ごとに別々に保存） ----------
 // 最初の利用者（id 'default'）は以前の版と同じ保存場所を使うので、これまでのデータはそのまま残る
-const UKEY = 'bpi-sleep-users-v1';
+const UKEY = 'bpi-sleep-dev-users-v1';
 let users = null;
 try { users = JSON.parse(localStorage.getItem(UKEY) || 'null'); } catch (e) { users = null; }
 if (!users || !Array.isArray(users.list) || !users.list.length) users = { list: [{ id: 'default', name: '利用者1' }], cur: 'default' };
@@ -1139,11 +1139,11 @@ if (!users.list.some((u) => u.id === users.cur)) users.cur = users.list[0].id;
 function saveUsers() { try { localStorage.setItem(UKEY, JSON.stringify(users)); } catch (e) {} }
 const ukey = (base, id = users.cur) => (id === 'default' ? base : `${base}@${id}`);
 const curUser = () => users.list.find((u) => u.id === users.cur) || users.list[0];
-let KEY = ukey('bpi-sleep-v1');
+let KEY = ukey('bpi-sleep-dev-v1');
 let nights = [], current = null, appleData = null;
 const cache = new Map();
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ nights, current })); } catch (e) { status('ブラウザの保存容量が足りません。「データ保存」でファイルに保存し、古い夜を削除してください。'); } }
-let AKEY = ukey('bpi-sleep-apple-v1');
+let AKEY = ukey('bpi-sleep-dev-apple-v1');
 try { localStorage.removeItem('bpi-sleep-remsens-v1'); } catch (e) {} // 廃止した REM 感度の設定
 function saveApple() { try { localStorage.setItem(AKEY, JSON.stringify(appleData)); } catch (e) { /* 容量超過などは無視 */ } }
 try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
@@ -1153,7 +1153,7 @@ try { appleData = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch (e) 
 function switchUser(id) {
   if (!users.list.some((u) => u.id === id)) return;
   users.cur = id; saveUsers();
-  KEY = ukey('bpi-sleep-v1'); AKEY = ukey('bpi-sleep-apple-v1');
+  KEY = ukey('bpi-sleep-dev-v1'); AKEY = ukey('bpi-sleep-dev-apple-v1');
   nights = []; current = null; appleData = null;
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
   try { appleData = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch (e) { appleData = null; }
@@ -1186,7 +1186,7 @@ function userDialog(kind) {
   const close = () => { ov.remove(); renderUsers(); };
   const ok = () => {
     if (kind === 'del') {
-      try { localStorage.removeItem(ukey('bpi-sleep-v1')); localStorage.removeItem(ukey('bpi-sleep-apple-v1')); } catch (e) {}
+      try { localStorage.removeItem(ukey('bpi-sleep-dev-v1')); localStorage.removeItem(ukey('bpi-sleep-dev-apple-v1')); } catch (e) {}
       const name = u.name; users.list = users.list.filter((x) => x.id !== u.id); ov.remove();
       switchUser(users.list[0].id); status(`利用者「${name}」を削除しました`); return;
     }
