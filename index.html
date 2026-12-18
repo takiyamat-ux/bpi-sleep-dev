@@ -170,7 +170,7 @@ main{padding:12px 0 60px}
 .hleg i.line{width:12px;height:3px;border-radius:2px}
 .hleg i.open{border-radius:1px;background:transparent;border:1.5px solid var(--c);width:7px;height:7px}}
 
-.tov{position:absolute;left:0;right:0;bottom:0;top:0;z-index:5;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.vtip{position:absolute;z-index:7;pointer-events:none;background:rgba(255,255,255,.96);border:1px solid #c9ccd8;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.18);padding:4px 8px;font-size:12px;line-height:1.45;color:#1a1f36;white-space:nowrap;transition:opacity .25s}.vtip b{font-size:12.5px}.vtip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:0}.vline{position:absolute;z-index:6;pointer-events:none;width:0;border-left:1px dashed #8a8fa8}.tov .tax{position:absolute;left:0;touch-action:none}
+.tov{position:absolute;left:0;right:0;bottom:0;top:0;z-index:5;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.vtip{position:absolute;z-index:7;pointer-events:none;background:rgba(255,255,255,.96);border:1px solid #c9ccd8;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.18);padding:4px 8px;font-size:12px;line-height:1.45;color:#1a1f36;white-space:nowrap;transition:opacity .25s}.vtip b{font-size:12.5px}.vtip .vdev{margin-left:6px;font-size:11px;font-weight:700;color:#4a5560}.vtip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:0}.vline{position:absolute;z-index:6;pointer-events:none;width:0;border-left:1px dashed #8a8fa8}.tov .tax{position:absolute;left:0;touch-action:none}
 .memo{display:flex;gap:10px;align-items:flex-start;box-sizing:border-box;width:100%;margin:0 0 12px;padding:8px 12px;border:1px solid #e8d87a;border-radius:10px;background:#fffbd6;color:#3a3518}
 .memo b{flex:none;font-size:14px;line-height:1.5;padding-top:1px}
 .memo textarea{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:14px/1.5 inherit;font-family:inherit;resize:vertical;min-height:calc(2*1.5em);padding:0;margin:0}
@@ -1516,6 +1516,7 @@ function legendInto(el, lg, order) {
 // 縦軸（左の目盛り）の上で縦スワイプ: 縦軸を移動　／　2回タップ: 元の表示に戻す
 function useTouchUI() { return ('ontouchstart' in window || navigator.maxTouchPoints > 0) && (innerWidth <= 760 || innerHeight <= 500); }
 // 長押しで出す値の吹き出し（推定血圧のグラフ）。指の位置にいちばん近い測定点の時刻で、表示中の系列の値を並べる
+const bpDev = (src) => String(src || '').replace(/\s+/g, '').slice(0, 5); // 血圧計の機器名: 記録元の先頭5文字（大文字・小文字は記録のまま。omron connect→omron、Health Scan→Healt）
 function showVTip(el, clientX) {
   const f = el._fullLayout, xa = f && f.xaxis; if (!xa || !xa.range || !el.data) return;
   const r = el.getBoundingClientRect(), px = clientX - r.left;
@@ -1527,19 +1528,20 @@ function showVTip(el, clientX) {
   el.data.forEach((t) => { if (!vis(t)) return; const [i, d] = near(t); if (i >= 0 && d < rd) { rd = d; ref = toMs(t.x[i]); } });
   if (ref == null) return;
   const fmt = (v) => (Math.abs(v) < 10 && !Number.isInteger(v) ? v.toFixed(1) : String(Math.round(v)));
-  const rows = [];
+  const rows = []; let dev = ''; // 血圧計の値があるときは、時刻の右に機器名（記録元の先頭5文字）
   el.data.forEach((t) => {
     if (!vis(t)) return;
     let bi = -1, bd = Infinity; (t.x || []).forEach((x, i) => { if (x == null || t.y[i] == null) return; const d = Math.abs(toMs(x) - ref); if (d < bd) { bd = d; bi = i; } });
     if (bi < 0 || bd > 90000) return; // 90秒以内の点だけ
     const c = (t.marker && t.marker.line && /^#fff/i.test(String(t.marker.color || '')) && t.marker.line.color) || (t.marker && typeof t.marker.color === 'string' && t.marker.color) || (t.line && t.line.color) || (t.marker && t.marker.line && t.marker.line.color) || '#888';
     const ring = /^#fff/i.test(String(t.marker && t.marker.color || ''));
+    if ((t.name === '収縮期' || t.name === '拡張期') && t.customdata && !dev) dev = bpDev(t.customdata[bi]);
     rows.push(`<div><i style="${ring ? `border:2px solid ${c};width:5px;height:5px` : `background:${c}`}"></i>${esc(String(t.name).replace('（移動平均）', ''))} <b>${fmt(t.y[bi])}</b></div>`);
   });
   let tip = el.querySelector(':scope > .vtip'), ln = el.querySelector(':scope > .vline');
   if (!tip) { tip = document.createElement('div'); tip.className = 'vtip'; el.appendChild(tip); ln = document.createElement('div'); ln.className = 'vline'; el.appendChild(ln); }
   clearTimeout(el._vtipT); tip.style.opacity = '1'; ln.style.opacity = '1';
-  tip.innerHTML = `<b>${iso(ref).slice(11, 16)}</b>` + rows.join('');
+  tip.innerHTML = `<b>${iso(ref).slice(11, 16)}</b>${dev ? `<span class="vdev">${esc(dev)}</span>` : ''}` + rows.join('');
   const lx = toPx(ref); ln.style.left = lx + 'px'; ln.style.top = f.margin.t + 'px'; ln.style.height = (f.height - f.margin.t - f.margin.b) + 'px';
   const w = tip.offsetWidth, W = r.width; let left = lx + 14; if (left + w > W - 2) left = lx - w - 14; tip.style.left = Math.max(2, left) + 'px'; tip.style.top = (f.margin.t + 4) + 'px';
 }
