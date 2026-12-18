@@ -1485,6 +1485,7 @@ function htmlLegend(plotId, legId, order) {
 }
 // グラフ名の行に置く凡例（押すとその系列の表示・非表示を切り替え）。すべてのグラフ共通
 const LEG_ORDER = { pBP: ['SBP', '収縮期', '拡張期', '脈拍', '体動', '血流', '姿勢', '覚醒', 'CVRR2'], sAcc: ['総合'], sAccML: ['総合'] };
+const LEG_OFF = {}; // グラフごとに、凡例で切り替えた系列の非表示（true）／表示（false）を覚える
 function legendInto(el, lg, order) {
   if (!el || !lg || !el.data) return;
   const items = [], seen = new Set();
@@ -1503,6 +1504,7 @@ function legendInto(el, lg, order) {
     const b = e.target.closest('button[data-i]'); if (!b) return;
     const hide = !b.classList.contains('off'), idx = [];
     el.data.forEach((t, i) => { if (String(i) === b.dataset.i || (b.dataset.g && t.legendgroup === b.dataset.g)) idx.push(i); });
+    const mem = LEG_OFF[el.id] || (LEG_OFF[el.id] = {}); idx.forEach((i) => { if (el.data[i].name) mem[el.data[i].name] = hide; }); // 描き直しでも表示／非表示を保つ
     Plotly.restyle(el, { visible: hide ? 'legendonly' : true }, idx); b.classList.toggle('off', hide);
   };
   const fit = () => lg.classList.toggle('more', lg.scrollWidth > lg.clientWidth + 1 && lg.scrollLeft + lg.clientWidth < lg.scrollWidth - 2);
@@ -1643,7 +1645,7 @@ function bindTouch(el, area, onAxis) {
     if (e.touches.length === 0) g = null;
   }, { passive: false });
 }
-const plot = (id, data, layout) => { const el = document.getElementById(id); if (el) { const L = baseLayout(layout); ['xaxis', 'yaxis', 'yaxis2'].forEach((k) => { if (L[k]) L[k] = JSON.parse(JSON.stringify(L[k])); }); ['yaxis', 'yaxis2'].forEach((k) => { if (L[k] && L[k].hoverformat === undefined) L[k].hoverformat = '.0f'; }); /* マウスを合わせたときの縦軸の値は四捨五入して整数で */ if (innerWidth <= 600) narrowLayout(L); const touch = useTouchUI(); const slot = document.querySelector(`[data-leg="${id}"]`); if (slot) L.showlegend = false; /* 凡例はグラフ名の行に HTML で */ if (touch) { L.dragmode = false; } /* 軸の設定をグラフごとに別の物にする（共有すると連動の判定が狂う） */ Plotly.react(el, data, L, { responsive: true, displaylogo: false, doubleClick: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'], displayModeBar: false /* 操作はグラフ上で行うので、右上の操作ボックスは出さない */ }); if (slot) legendInto(el, slot, LEG_ORDER[id]); el._xFull = null; if (xKind(el) === 'idx') { const r = xCur(el); if (r) el._xFull = r; } zoomOutOnReverseDrag(el); syncXOn(el); if (touch) attachTouch(el, L); else attachWheel(el); } };
+const plot = (id, data, layout) => { const el = document.getElementById(id); if (el) { const mem = LEG_OFF[id]; if (mem) data = data.map((t) => (t && t.name && mem[t.name] !== undefined ? { ...t, visible: mem[t.name] ? 'legendonly' : true } : t)); const L = baseLayout(layout); ['xaxis', 'yaxis', 'yaxis2'].forEach((k) => { if (L[k]) L[k] = JSON.parse(JSON.stringify(L[k])); }); ['yaxis', 'yaxis2'].forEach((k) => { if (L[k] && L[k].hoverformat === undefined) L[k].hoverformat = '.0f'; }); /* マウスを合わせたときの縦軸の値は四捨五入して整数で */ if (innerWidth <= 600) narrowLayout(L); const touch = useTouchUI(); const slot = document.querySelector(`[data-leg="${id}"]`); if (slot) L.showlegend = false; /* 凡例はグラフ名の行に HTML で */ if (touch) { L.dragmode = false; } /* 軸の設定をグラフごとに別の物にする（共有すると連動の判定が狂う） */ Plotly.react(el, data, L, { responsive: true, displaylogo: false, doubleClick: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'], displayModeBar: false /* 操作はグラフ上で行うので、右上の操作ボックスは出さない */ }); if (slot) legendInto(el, slot, LEG_ORDER[id]); el._xFull = null; if (xKind(el) === 'idx') { const r = xCur(el); if (r) el._xFull = r; } zoomOutOnReverseDrag(el); syncXOn(el); if (touch) attachTouch(el, L); else attachWheel(el); } };
 // ---------- PCのグラフ操作（マウス） ----------
 // ホイール: ページのスクロール　／　Shift＋ホイール（またはトラックパッドの横スクロール）: 時刻を移動
 // 縦軸（左の目盛り）の上でホイール: 縦軸を移動
@@ -2095,10 +2097,67 @@ function drawCompare(a, x, xa) {
         { text: '<b>睡眠ステージの比較</b>', xref: 'paper', yref: 'paper', x: 0, y: 1.02, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 14 } }] });
 }
 
+// 睡眠ステージをヒプノグラム風に: 各ステージを太い横帯、ステージの切り替わりは細い縦線でつなぐ
+// t: 時刻（ミリ秒）の配列, lev: 各時刻の段（1=DEEP 2=CORE 3=REM 4=覚醒, null=なし）, yaxis: 'y' か 'y2', perLv: 1段あたりの高さ（px）
+function hypTraces(t, lev, yaxis, perLv, msPx, yOff = 0, linkColor = 'rgba(255,255,255,.28)') {
+  const N = t.length, d = []; for (let i = 1; i < N; i++) d.push(t[i] - t[i - 1]);
+  d.sort((p, q) => p - q); const dt = d.length ? d[d.length >> 1] : 60000, gap = dt * 3;
+  const lw = Math.max(4, Math.min(16, Math.round(perLv * 0.62))); // 帯の太さ（px）
+  const hh = lw / 2 / perLv, RP = 2.5; // 帯の半分の高さ（段の単位）、角の丸み（px）
+  const nm = { 4: '覚醒', 3: 'REM', 2: 'CORE', 1: 'DEEP' }, cl = { 4: STAGES[0][2], 3: STAGES[1][2], 2: STAGES[2][2], 1: STAGES[3][2] };
+  const bx = { 1: [], 2: [], 3: [], 4: [] }, by = { 1: [], 2: [], 3: [], 4: [] }, cx = [], cy = [];
+  // 角だけ少し丸い四角（塗りつぶしの多角形）。角は 1/4 円を 3 点で近似
+  const box = (L, x0, x1) => {
+    const rx = Math.min(RP * (msPx || 0), (x1 - x0) / 2), ry = Math.min(RP / perLv, hh), y0 = L - hh, y1 = L + hh;
+    const P = [], arc = (cxm, cym, a0) => { for (let q = 0; q <= 3; q++) { const an = (a0 + q * 30) * Math.PI / 180; P.push([cxm + rx * Math.cos(an), cym + ry * Math.sin(an) + yOff]); } };
+    arc(x0 + rx, y0 + ry, 180); arc(x1 - rx, y0 + ry, 270); arc(x1 - rx, y1 - ry, 0); arc(x0 + rx, y1 - ry, 90);
+    P.forEach(([px, py]) => { bx[L].push(iso(px)); by[L].push(py); }); bx[L].push(iso(P[0][0])); by[L].push(P[0][1]); bx[L].push(null); by[L].push(null);
+  };
+  let i = 0;
+  while (i < N) {
+    const L = lev[i]; if (L == null) { i++; continue; }
+    let j = i; while (j + 1 < N && lev[j + 1] === L && t[j + 1] - t[j] <= gap) j++;
+    const end = j + 1 < N && t[j + 1] - t[j] <= gap ? t[j + 1] : t[j] + dt;
+    box(L, t[i], end);
+    // つなぎの線（段から次の段へ）
+    cx.push(iso(t[i]), iso(end)); cy.push(L + yOff, L + yOff);
+    const nx = j + 1 < N && t[j + 1] - t[j] <= gap ? lev[j + 1] : null;
+    if (nx == null) { cx.push(null); cy.push(null); }
+    i = j + 1;
+  }
+  const tr = [{ name: '', showlegend: false, hoverinfo: 'skip', x: cx, y: cy, mode: 'lines', line: { color: linkColor, width: 0.8, shape: 'hv' }, yaxis }];
+  [4, 3, 2, 1].forEach((L) => tr.push({ name: nm[L], x: bx[L], y: by[L], mode: 'lines', fill: 'toself', fillcolor: cl[L], line: { color: cl[L], width: 0 }, connectgaps: false, hoveron: 'points+fills', yaxis, hovertemplate: `${nm[L]}　%{x|%H:%M}<extra></extra>` }));
+  return tr;
+}
+// 時計を押すと拡大、拡大表示を押すと閉じる（Esc でも閉じる）。小さい時計の位置から大きくなるアニメーション
+function clkAnim(ov, open) {
+  const sl = ov.classList.contains('slpov'), big = sl ? ov.firstElementChild : ov.querySelector('svg'), small = ov.parentElement.querySelector(sl ? '.rrow.slp' : '.clk');
+  if (open) ov.hidden = false;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !big || !small) { if (!open) ov.hidden = true; return; }
+  const b = big.getBoundingClientRect(), a = small.getBoundingClientRect();
+  ov.style.setProperty('--dx', `${(a.left + a.width / 2) - (b.left + b.width / 2)}px`);
+  ov.style.setProperty('--dy', `${(a.top + a.height / 2) - (b.top + b.height / 2)}px`);
+  ov.style.setProperty('--s', String(Math.max(0.2, Math.min(a.width / (b.width || 1), a.height / (b.height || 1)) * (sl ? 1 : 1.1))));
+  ov.classList.remove('in', 'out'); void ov.offsetWidth; ov.classList.add(open ? 'in' : 'out');
+  if (!open) { clearTimeout(ov._t); ov._t = setTimeout(() => { ov.hidden = true; ov.classList.remove('out'); }, 260); }
+}
+document.addEventListener('click', (e) => {
+  const ov = e.target.closest('#view .clkov, #view .slpov'); if (ov) { if (!ov.classList.contains('out')) clkAnim(ov, false); return; }
+  const c = e.target.closest('#view .dial .clk'); if (c) { const o = c.parentElement.querySelector('.clkov'); if (o) clkAnim(o, true); return; }
+  // 睡眠の段（スコアなど）を押すと、内訳や前の晩との比べを拡大表示
+  const sr = e.target.closest('#view .dial .rrow.slp'); if (sr) { const o = sr.closest('.dial').querySelector('.slpov'), n = nights.find((x) => x.id === current); if (o && n) { o.innerHTML = sleepDetailHTML(n); clkAnim(o, true); } }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelectorAll('#view .clkov:not([hidden]), #view .slpov:not([hidden])').forEach((o) => clkAnim(o, false));
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('#view .dial .clk')) { e.preventDefault(); e.target.closest('#view .dial .clk').dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
+let keepView = null; // BPI判定⇔ML判定 の切り替えのときだけ、今の表示範囲 { x, y } を入れて描く
 function drawNight(n) {
   const a = result(n), r = a.res, c = a.cols, N = a.n, x = a.times.map(iso);
   const col = (arr) => { const o = []; for (let i = 0; i < N; i++) o.push(vn(arr[14 + i])); return o; };
-  const xr = xRange(n, a), gc = gridC();
+  const xr = keepView ? keepView.x : xRange(n, a), gc = gridC();
+  const pxH = (id, mt) => { const el = $('#' + id); return Math.max(40, (el ? el.clientHeight : 128) - mt); }; // グラフの描ける高さ（px）
+  const msPx = (id) => { const el = $('#' + id), w = Math.max(100, (el ? el.clientWidth : 360) - 112), t0 = Date.parse(String(xr[0]).replace(' ', 'T')), t1 = Date.parse(String(xr[1]).replace(' ', 'T')); return isFinite(t0) && isFinite(t1) ? (t1 - t0) / w : 0; }; // 横 1px が何ミリ秒か
   // ダブルクリック（2回タップ）で切り替える2つの表示範囲
   viewRanges = { sleep: xRange({ ...n, range: 'sleep' }, a), all: xRange({ ...n, range: 'all' }, a) };
   const xa = { type: 'date', range: xr, tickformat: '%H:%M', gridcolor: gc, title: { text: '時刻', standoff: 4 } };
@@ -2129,7 +2188,7 @@ function drawNight(n) {
     { name: '覚醒', x, y: Z, mode: 'markers', marker: { symbol: 'square-open', color: '#006400', size: 6, line: { width: 1.5 } } },
     { name: 'CVRR2', x: x, y: BA, mode: 'lines', line: { color: '#ffa040', width: 1 } },
     ...bpMeter,
-  ], { xaxis: xa, yaxis: { range: [0, bpYMax], dtick: 20, gridcolor: gc, title: { text: '血圧／脈拍', standoff: 4 } }, shapes: [...sh, ...evShapes(n, 'bp')], annotations: [...an, ...evAnns(n, 'bp')],
+  ], { xaxis: xa, yaxis: { range: keepView && keepView.y ? keepView.y : [0, bpYMax], dtick: 20, gridcolor: gc, title: { text: '血圧／脈拍', standoff: 4 } }, shapes: [...sh, ...evShapes(n, 'bp')], annotations: [...an, ...evAnns(n, 'bp')],
     // スマホ: 凡例を1行に（項目名を短く、記号の幅を詰める）
     showlegend: false, margin: { l: 56, r: 56, t: 6, b: 44 } });
   { const el = $('#pBP'); if (el) { el._baseShapes = sh; el._baseAnns = an; } }
@@ -2147,12 +2206,9 @@ function drawNight(n) {
   const ms = useAI ? a.model.stage : null, lvA = (v) => ms.map((y) => (y === v ? v : null));
   const sq = (k) => ({ symbol: 'square', color: STAGES[k][2], size: 7, line: { width: 0 } });
   // ステージの■は y2（前面）、覚醒平均・睡眠平均は y（背面、目盛り3倍で下側に表示）
-  const hyp = [
-    { name: '覚醒', x, y: useAI ? lvA(3) : pos(BJ, 3), mode: 'markers', marker: sq(0), yaxis: 'y2' },
-    { name: 'REM', x, y: useAI ? lvA(2) : pos(BK, 2), mode: 'markers', marker: sq(1), yaxis: 'y2' },
-    { name: 'CORE', x, y: useAI ? lvA(1) : pos(BM, 1), mode: 'markers', marker: sq(2), yaxis: 'y2' },
-    { name: 'DEEP', x, y: useAI ? lvA(0) : pos(BL, 0), mode: 'markers', marker: sq(3), yaxis: 'y2' },
-  ];
+  // ステージはヒプノグラム風に（角の少し丸い帯＋切り替わりの細い線）。段は下から DEEP 0・CORE 1・REM 2・覚醒 3
+  const levH = a.times.map((_, i) => { if (useAI) { const v = ms[i]; return v === 0 || v === 1 || v === 2 || v === 3 ? v + 1 : null; } return BJ[i] === 3 ? 4 : BK[i] === 2 ? 3 : BM[i] === 1 ? 2 : BL[i] === 0 ? 1 : null; });
+  const hyp = hypTraces(a.times, levH, 'y2', pxH('pHyp', 58) / 5, msPx('pHyp'), -1, 'rgba(0,0,0,.35)');
   // ステージの段の間隔を Apple のグラフ（0〜5 に 1〜4 で配置）と同じにする: -1〜4 に 0〜3 で配置
   hs.forEach((sh) => { sh.yref = 'y2'; sh.y0 = -1; sh.y1 = 4; });
   // 入眠・起床のラベルはグラフの中に：入眠は線の左側、起床は線の右側
@@ -2178,10 +2234,7 @@ function drawNight(n) {
     plot('pApl', [
       { name: '脈拍', x, y: BT, mode: 'markers', marker: { color: '#2fbf4a', size: 3 } },
       { name: '呼吸', x, y: BU, mode: 'markers', marker: { color: '#ffd700', size: 4 } },
-      { name: '覚醒', x, y: lv(3, 4), mode: 'markers', marker: sqA(0), yaxis: 'y2' },
-      { name: 'REM', x, y: lv(2, 3), mode: 'markers', marker: sqA(1), yaxis: 'y2' },
-      { name: 'CORE', x, y: lv(1, 2), mode: 'markers', marker: sqA(2), yaxis: 'y2' },
-      { name: 'DEEP', x, y: lv(0, 1), mode: 'markers', marker: sqA(3), yaxis: 'y2' },
+      ...hypTraces(a.times, BO.map((v) => (v === 0 || v === 1 || v === 2 || v === 3 ? v + 1 : null)), 'y2', pxH('pApl', 48) / 5, msPx('pApl')),
     ], { xaxis: { ...xa, title: undefined, automargin: true }, margin: { l: 56, r: 56, t: 22, b: 26 }, legend: { orientation: 'h', y: 1.02, yanchor: 'bottom', x: 1, xanchor: 'right', font: { size: 11 } }, showlegend: false, annotations: [inTitle('Apple')], plot_bgcolor: '#000000', yaxis: { side: 'right', range: [0, 100], dtick: 25, gridcolor: '#333', zeroline: false, title: { text: '脈拍数／呼吸数', standoff: 4 }, ...(innerWidth > 600 ? {} : { ticklabelposition: 'inside', tickfont: { size: 9, color: '#bbbbbb' } }) /* スマホでは右の目盛りをグラフの内側に（横幅はそのまま） */ }, yaxis2: { overlaying: 'y', side: 'left', range: [0, 5], showgrid: false, tickvals: [1, 2, 3, 4], ticktext: ['DEEP', 'CORE', 'REM', '覚醒'] } });
   }
   // ステージ時間比較
@@ -2335,7 +2388,14 @@ $('#view').addEventListener('click', (e) => {
   if (e.target.closest('[data-raw]')) { showRaw(n); return; }
   const evc = e.target.closest('[data-evt]'); if (evc) { evDialog(+evc.dataset.evt); return; }
   const jb = e.target.closest('[data-judge]');
-  if (jb && !jb.disabled) { n.judge = jb.dataset.judge; save(); const open = !!$('details.set[open]'); render(); if (open) $('details.set').open = true; return; }
+  if (jb && !jb.disabled) {
+    // BPI判定⇔ML判定の切り替えでは、グラフの拡大・縮小（時刻の範囲と推定血圧の縦の範囲）をそのまま保つ（最初からその範囲で描く）
+    const pb = $('#pBP'), kx = pb && pb.layout ? xCur(pb) : null, ky = pb && pb.layout && pb.layout.yaxis && pb.layout.yaxis.range ? pb.layout.yaxis.range.slice() : null;
+    n.judge = jb.dataset.judge; save(); const open = !!$('details.set[open]');
+    keepView = kx ? { x: kx.map(iso), y: ky } : null;
+    try { render(); } finally { keepView = null; }
+    if (open) $('details.set').open = true; return;
+  }
   const rb = e.target.closest('[data-range]');
   if (rb) { n.range = rb.dataset.range; save(); const open = !!$('details.set[open]'); render(); if (open) $('details.set').open = true; return; }
   const bw = e.target.closest('[data-baw]');
