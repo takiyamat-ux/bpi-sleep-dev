@@ -771,6 +771,8 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
   }
   // DEEP→REM の遷移確率に下限 0.02 を設ける（1夜除外検証で κ 0.345→0.353）
   const DEEP_REM_FLOOR = 0.02;
+  // 安定した脈拍での REM の抑え（12/18 追加。24夜で κ はほぼ不変、1夜除外の再学習検証では 0.373→0.377）
+  const REM_STABLE_VAR = 0.6, REM_STABLE_FACTOR = 0.3;
   // ----------------------------------------------------------------------
   // データ間隔への対応: モデルは約112秒間隔（測定間隔設定 90秒）のデータで作った。
   // 間隔がそれより短いとき（例: 設定 60秒 → 約75秒）は、112秒ごとの区間にまとめてから推定し、
@@ -819,7 +821,9 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
     const ri = M.classes.indexOf(2), di = M.classes.indexOf(0);
     // REM の確率に重み（既定 1.1）を掛けてから並びを決める：心拍の揺らぎが中程度の REM を CORE と取り違えにくくする
     const remW = M.remWeight || 1;
-    const P = idx.map((i) => { const p = v2Proba(M, M.feats.map((f) => F[f][i])); p[ri] *= remW; const s = p.reduce((a, b) => a + b, 0); return p.map((v) => v / s); });
+    // 脈拍がとても安定している点（前後2点の隣り合う差の平均 var2 が REM_STABLE_VAR 拍以下）は REM の確率を REM_STABLE_FACTOR 倍にする。
+    // 前後が REM のとき、ビタビ法で安定した区間まで REM でつながってしまうのを防ぐ（12/17 の 2:00〜2:07。var2 0.2〜0.4 拍で Apple は DEEP）
+    const P = idx.map((i) => { const p = v2Proba(M, M.feats.map((f) => F[f][i])); p[ri] *= remW; if (F.var2[i] <= REM_STABLE_VAR) p[ri] *= REM_STABLE_FACTOR; const s = p.reduce((a, b) => a + b, 0); return p.map((v) => v / s); });
     const T = M.T.map((row) => row.slice());
     T[di][ri] = Math.max(T[di][ri], DEEP_REM_FLOOR); { const s2 = T[di].reduce((a, b) => a + b, 0); T[di] = T[di].map((v) => v / s2); }
     const path = viterbi(P, T);
@@ -1218,7 +1222,7 @@ function result(n) {
   if (!c) { c = BPI.analyze({ settings: n.settings, rows: n.rows, appleAssigned: n.appleAssigned }, n.thr); cache.set(k, c); }
   return c;
 }
-// Apple データの信頼性: Apple の各ステージの時間帯で、BPI の心拍の揺らぎ（前後2点の隣り合う差の平均）を比べる。
+// Apple データの信頼性: Apple の各ステージの時間帯で、BPI の脈拍の揺らぎ（前後2点の隣り合う差の平均）を比べる。
 // 正しく測れている夜は Deep が最も小さく REM で大きくなる（AKIさん20夜で REM は Deep の 1.7〜6.2 倍）。
 // 目安: 1.5倍以上 ○ ／ 1.0〜1.5倍 △ ／ 1.0倍未満 ×。REM が少なすぎる夜（睡眠の5%未満）は CORE と比べ、△ を上限にする
 function appleRel(n, a) {
@@ -1234,8 +1238,8 @@ function appleRel(n, a) {
   const v = S.map(m), nS = S[0].length + S[1].length + S[2].length;
   const remFew = nS > 0 && S[2].length / nS < 0.05;
   let ratio = null, vs = '';
-  if (v[0] != null && v[2] != null && !remFew) { ratio = v[2] / v[0]; vs = 'REM の心拍の揺らぎが Deep の'; }
-  else if (v[0] != null && v[1] != null) { ratio = v[1] / v[0]; vs = 'CORE の心拍の揺らぎが Deep の'; }
+  if (v[0] != null && v[2] != null && !remFew) { ratio = v[2] / v[0]; vs = 'REM の脈拍の揺らぎが Deep の'; }
+  else if (v[0] != null && v[1] != null) { ratio = v[1] / v[0]; vs = 'CORE の脈拍の揺らぎが Deep の'; }
   let g = ratio == null ? null : ratio >= 1.5 ? 'ok' : ratio >= 1.0 ? 'mid' : 'bad';
   if (remFew && g === 'ok') g = 'mid';
   a._rel = g == null ? null : { g, mark: { ok: '○', mid: '△', bad: '×' }[g], ratio, vs, remFew, v };
@@ -1982,7 +1986,7 @@ function nightView(n) {
     ${kp('一致率', jCm ? fP(jCm.accValid, 0) + (appleRel(n, a) ? `<i class="relk rel-${appleRel(n, a).g}" title="Appleデータの信頼性">${appleRel(n, a).mark}</i>` : '') : '—', jCm ? `欠落含む ${fP(jCm.accAll, 0)}` : 'Apple未読込')}
   </div>`;
   const rng = (k, l) => `<button data-range="${k}" aria-pressed="${(n.range === 'all' ? 'all' : 'sleep') === k}">${l}</button>`;
-  const ctrl = `<div class="panel bar">${kpis}<div class="ctrl"><span class="lbl">表示範囲</span><span class="seg">${rng('all', '全体')}${rng('sleep', '睡眠')}</span><span class="lbl" style="margin-left:6px">睡眠判定</span><span class="seg"><button data-judge="bpi" aria-pressed="${n.judge !== 'ai'}">BPI判定</button><button data-judge="ai" aria-pressed="${n.judge === 'ai'}"${a.model ? '' : ' disabled title="心拍が足りず推定できません"'}>ML判定</button></span></div>
+  const ctrl = `<div class="panel bar">${kpis}<div class="ctrl"><span class="lbl">表示範囲</span><span class="seg">${rng('all', '全体')}${rng('sleep', '睡眠')}</span><span class="lbl" style="margin-left:6px">睡眠判定</span><span class="seg"><button data-judge="bpi" aria-pressed="${n.judge !== 'ai'}">BPI判定</button><button data-judge="ai" aria-pressed="${n.judge === 'ai'}"${a.model ? '' : ' disabled title="脈拍が足りず推定できません"'}>ML判定</button></span></div>
     <details class="set"><summary><span class="so">判定の設定</span><span class="sc">閉じる</span></summary><div class="setbody"><div class="thr">${THR.map(([k, l]) => `<div class="spin"><span>${l}<b class="num">${k === 'SLP_ST' ? fT(n.thr[k]) : fN(n.thr[k], k === 'WAKE' ? 0 : 1)}</b></span><button data-thr="${k}" data-d="-1" aria-label="${l}を下げる">−</button><button data-thr="${k}" data-d="1" aria-label="${l}を上げる">＋</button></div>`).join('')}</div>
     <div class="ctrl" style="margin-top:10px"><span class="lbl">CVRR2 の重み</span><span class="seg"><button data-baw="new" aria-pressed="${n.thr.BAw !== 'old'}">現行<span class="lg"> 0.5／0.3／0.1／0.1</span></button><button data-baw="old" aria-pressed="${n.thr.BAw === 'old'}">12/5以前<span class="lg"> 0.5／0.4／0.1／0</span></button></span><button class="seg rst" style="min-height:32px;padding:0 10px;cursor:pointer" data-reset="1">リセット</button></div></div></details></div>`;
   const charts = `<label class="memo"><b>メモ</b><textarea rows="2" data-memo="1" placeholder="（未記入）" aria-label="この夜のメモ">${esc(nightMemo(n))}</textarea></label>
@@ -2048,7 +2052,7 @@ function compareView(a, n) {
   const rl = appleRel(n, a);
   const sI = appleData && appleData.src && appleData.src.sleep;
   const srcP = sI ? `<p class="rel"><span>Apple の睡眠の記録元：${esc(sI.used.join('・'))}${Object.keys(sI.dropped).length ? `（${Object.entries(sI.dropped).map(([k, v]) => `${esc(k)} の ${v}件は除外`).join('・')}）` : ''}</span></p>` : '';
-  const relP = rl ? `<p class="rel">Appleデータの信頼性：<b class="rel-${rl.g}">${rl.mark} ${{ ok: '心拍と整合', mid: 'やや疑わしい', bad: '心拍と合わない' }[rl.g]}</b>　${rl.vs} ${rl.ratio.toFixed(1)}倍${rl.remFew ? '（REM がほとんど記録されていません）' : ''}<br><span>目安：○ 1.5倍以上 ／ △ 1.0〜1.5倍 ／ × 1.0倍未満。△・× の夜は Apple のステージ自体が怪しく（ベルトの緩みなど）、一致率は参考程度です。</span></p>` : '';
+  const relP = rl ? `<p class="rel">Appleデータの信頼性：<b class="rel-${rl.g}">${rl.mark} ${{ ok: '脈拍と整合', mid: 'やや疑わしい', bad: '脈拍と合わない' }[rl.g]}</b>　${rl.vs} ${rl.ratio.toFixed(1)}倍${rl.remFew ? '（REM がほとんど記録されていません）' : ''}<br><span>目安：○ 1.5倍以上 ／ △ 1.0〜1.5倍 ／ × 1.0倍未満。△・× の夜は Apple のステージ自体が怪しく（ベルトの緩みなど）、一致率は参考程度です。</span></p>` : '';
   const ag = gcm ? `<h3 style="margin-top:14px">判定の一致（行: ${gl} ／ 列: Apple Watch）</h3>${relP}${srcP}<div class="tablewrap"><table class="cm"><thead><tr><th>${gl}</th>${STAGES.map((x) => `<th>${x[0]}</th>`).join('')}<th>データ数</th></tr></thead><tbody>
     ${gcm.matrix.map((row, i) => `<tr><th><span class="sw" style="background:${STAGES[i][1]}"></span>${STAGES[i][0]}</th>${row.map((v, j) => `<td class="num${i === j ? ' h' : ''}" style="background:color-mix(in srgb,${STAGES[j][2]} ${Math.round(v * 55)}%,transparent)">${gcm.rowTotals[i] ? fP(v, 1) : '—'}</td>`).join('')}<td class="num">${gcm.rowTotals[i]}</td></tr>`).join('')}
     </tbody></table></div>
@@ -2058,10 +2062,10 @@ function compareView(a, n) {
     <p class="note">${gl}の入眠〜起床（${fT(gOn)}〜${fT(gOff)}）の範囲で、Apple Watch にステージがあるデータを比較。欠落データは${gAI ? '推定なし（脈拍の記録なし）' : '判定できなかった'}データです。</p>` : (a.apple ? '' : '<p class="note">Appleヘルスケアを読み込むと、判定と Apple Watch の一致が表示されます。</p>');
   const how = `<details class="set"><summary>ML判定の推定方法</summary><ul class="note" style="margin:4px 0 0;padding-left:1.2em;line-height:1.7">
     <li>使うのは CSV の <b>脈拍（HR）</b>と<b>体動A・体動M</b>だけです。推定血圧・CVRR・BPI判定の閾値は使いません。</li>
-    <li><b>睡眠区間と覚醒</b>: 体動16以上が前後約5分で2回以上、または体動を伴う脈拍の欠測（0）が3回以上を覚醒とし（静止中の欠測はセンサーの取りこぼしとして覚醒にしません）、30分未満の覚醒をつないだ最も長い睡眠ブロックを主睡眠とします。入眠は、体動が落ち着き、心拍の揺らぎ（前後約8分の平均の拍ごとの差）が2拍以下になった時点です。ただし入眠後30分以内に体動が3回以上あれば、まだ寝付いていないとみなして次の候補を探します。寝始めの脈拍が高めの夜でも判定できます。</li>
+    <li><b>睡眠区間と覚醒</b>: 体動16以上が前後約5分で2回以上、または体動を伴う脈拍の欠測（0）が3回以上を覚醒とし（静止中の欠測はセンサーの取りこぼしとして覚醒にしません）、30分未満の覚醒をつないだ最も長い睡眠ブロックを主睡眠とします。入眠は、体動が落ち着き、脈拍の揺らぎ（前後約8分の平均の拍ごとの差）が2拍以下になった時点です。ただし入眠後30分以内に体動が3回以上あれば、まだ寝付いていないとみなして次の候補を探します。寝始めの脈拍が高めの夜でも判定できます。</li>
     <li><b>ステージ分類</b>: 睡眠中の各データについて、脈拍の揺らぎ（前後2〜5データ）、前後10分〜1時間の脈拍の流れからの偏差、その夜の中での脈拍の順位、体動・欠測の回数、入眠からの経過時間など24項目を計算し、勾配ブースティング木（100本）で 覚醒／REM／CORE／DEEP の確率を出します。</li>
     <li><b>推定なし</b>: 脈拍が記録されていない（0）データは推定せず、白で表示します。一致率・κ では不一致として数え、ステージ時間は推定できたデータの比率で配分します。</li>
-    <li><b>平滑化</b>: ステージの移り変わりやすさ（REM→REM が続きやすい等）を使い、一晩全体で最もありそうな並びを選びます（ビタビ法）。DEEP から REM へ直接移る確率には下限（2%）を設けています。心拍の揺らぎが中程度の REM を CORE と取り違えにくいよう、REM の確率は 1.1 倍してから並びを決めます。起床は、主睡眠の最後に「覚醒が10分以上続いた後の30分未満の短い睡眠」があれば、それを含めず手前を起床とします。データの間隔が約95秒より短いとき（測定間隔60秒など）は、覚醒・入眠・起床の判定だけ約112秒ごとの区間にまとめて（脈拍は平均、体動は最大）時間の長さをそろえ、ステージの分類は測定した間隔のデータのまま行います。特徴量を計算する前に、体動を伴わない単発の心拍上昇（前後の中央値より8拍以上高い1〜2点）は外れ値として前後の値から補間します。</li>
+    <li><b>平滑化</b>: ステージの移り変わりやすさ（REM→REM が続きやすい等）を使い、一晩全体で最もありそうな並びを選びます（ビタビ法）。DEEP から REM へ直接移る確率には下限（2%）を設けています。脈拍の揺らぎが中程度の REM を CORE と取り違えにくいよう、REM の確率は 1.1 倍してから並びを決めます。起床は、主睡眠の最後に「覚醒が10分以上続いた後の30分未満の短い睡眠」があれば、それを含めず手前を起床とします。データの間隔が約95秒より短いとき（測定間隔60秒など）は、覚醒・入眠・起床の判定だけ約112秒ごとの区間にまとめて（脈拍は平均、体動は最大）時間の長さをそろえ、ステージの分類は測定した間隔のデータのまま行います。特徴量を計算する前に、体動を伴わない単発の脈拍上昇（前後の中央値より8拍以上高い1〜2点）は外れ値として前後の値から補間します。</li>
     <li><b>学習</b>: 2026/11/23〜12/10 の16夜、約8,200データの Apple Watch 記録で学習。少ないステージ（DEEP・覚醒）も拾えるよう出現頻度で重み付けしています。</li>
     <li><b>検証</b>: 1夜ずつ外して残り15夜で学習し、外した夜で採点（16回）。κ 0.40・一致率 64.1%（BPI判定 κ 0.25・57.5%）。16夜中14夜で BPI判定を上回りました。入眠時刻の Apple とのずれは平均約6分です。</li></ul></details>`;
   const mmdd = p2(ud(a.times[0]).getUTCMonth() + 1) + p2(ud(a.times[0]).getUTCDate());
