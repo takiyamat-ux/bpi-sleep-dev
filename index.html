@@ -120,8 +120,7 @@ body{touch-action:pan-y pinch-zoom}
     <div class="load">
       <h1>BPI 睡眠分析</h1>
       <label class="who"><span class="lg">利用者</span><select id="selUser" aria-label="利用者"></select></label>
-      <label class="btn pri"><span class="lg">BPIデータ（CSV）読込</span><span class="sm">BPI</span><input type="file" id="fBpi" accept=".csv,text/csv" multiple></label>
-      <label class="btn apl"><span class="lg">Appleヘルスケア（CSV）読込</span><span class="sm">Apple</span><input type="file" id="fApple" accept=".csv,text/csv"></label>
+      <label class="btn pri" title="BPI の計測CSVと Appleヘルスケアの CSV のどちらも（まとめて選んでも）読み込めます"><span class="lg">CSV読込（BPI・Apple）</span><span class="sm">CSV読込</span><input type="file" id="fCsv" accept=".csv,text/csv" multiple></label>
       <span class="status" id="status" role="status"></span>
       <span class="store">
         <button class="btn sv" type="button" id="bSave" title="読み込んだ全データ（BPI・Apple・メモ・設定）をファイルに保存"><span class="lg">データ保存</span><span class="sm">保存</span></button>
@@ -287,9 +286,9 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
 .evp{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 /* 利用者の切り替え */
 .who{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#c9cde6;margin-right:4px}
-.who select{background:#2b3160;color:#fff;border:1px solid #4a5190;border-radius:8px;padding:4px 6px;font-size:13px;font-weight:700;max-width:140px;cursor:pointer}
+.who select{background:#2b3160;color:#fff;border:1px solid #4a5190;border-radius:8px;padding:4px 6px;font-size:13px;font-weight:700;max-width:200px;cursor:pointer}
 .uname{width:100%;box-sizing:border-box;font-size:16px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin:0 0 14px}
-@media (max-width:760px){ .who{margin-right:0}.who .lg{display:none}.who select{font-size:11px;padding:2px 0;max-width:60px;border-radius:6px} }
+@media (max-width:760px){ .who{margin-right:0}.who .lg{display:none}.who select{font-size:12px;padding:2px 0 2px 2px;max-width:88px;border-radius:6px} } /* 「秋山１２月」くらいの名前が入る幅 */
 /* Appleデータの信頼性 */
 .rel{margin:4px 0 8px;font-size:13px}.rel span{font-size:11.5px;color:var(--mute)}
 .rel-ok{color:#1e8e3e}.rel-mid{color:#b06000}.rel-bad{color:#d93025}
@@ -305,8 +304,8 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
   <div class="wrap" id="view">
     <div class="empty" id="empty">
       <b>BPIの計測CSVを読み込んでください</b>
-      上の「BPIデータ（CSV）読込」から選ぶか、この画面にファイルをドロップします。複数夜をまとめて読み込むと「集計」タブが表示されます。<br>
-      Apple Watch と比較する場合は、続けて「Appleヘルスケア（CSV）」を読み込みます。
+      上の「CSV読込」から選ぶか、この画面にファイルをドロップします。複数夜をまとめて読み込むと「集計」タブが表示されます。<br>
+      Apple Watch と比較する場合は、Appleヘルスケアの CSV も同じボタンで読み込みます（BPI と一緒に選んでもかまいません）。
     </div>
   </div>
 </main>
@@ -548,7 +547,7 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
   // ======================================================================
   // 心拍・体動モデル（BPI判定とは独立した推定。脈拍 F と 体動A H のみ使用）
   // ======================================================================
-  const MODEL_P = { moveTh: 16, wakeMoveN: 2, missN: 3, varWin: 2, devWin: 15, mergeGap: 15, onsetRun: 10, onsetNeed: 8, onsetHrMargin: 8, deepPct: 0.2, remPct: 0.7, remLatencyMin: 45, deepLateFrac: 0.6, onsetMode: 'var', onsetVarWin: 4, onsetVarRel: 1.5, onsetVarAbs: 2, missNeedMove: 1, onsetPostWin: 15, onsetPostMin: 30, onsetPostMaxMove: 2, tailMinMin: 30, tailGapMin: 15, onsetStartMin: 20, onsetStartEpisodeMin: 5, onsetRelaxMax: 3, onsetStillMin: 30 };
+  const MODEL_P = { moveTh: 16, wakeMoveN: 2, missN: 3, varWin: 2, devWin: 15, mergeGap: 15, onsetRun: 10, onsetNeed: 8, onsetHrMargin: 8, deepPct: 0.2, remPct: 0.7, remLatencyMin: 45, deepLateFrac: 0.6, onsetMode: 'var', onsetVarWin: 4, onsetVarRel: 1.5, onsetVarAbs: 2, missNeedMove: 1, onsetPostWin: 15, onsetPostMin: 30, onsetPostMaxMove: 2, tailMinMin: 30, tailGapMin: 15, onsetStartMin: 20, onsetStartEpisodeMin: 5, onsetRelaxMax: 3, onsetStillMin: 30, onsetDropMin: 30, onsetDropHr: 12, onsetDropHrMargin: 16, onsetDropMaxMove: 1 };
   function hrMoveModel(times, HRraw, MOV, startMs) {
     const p = MODEL_P, n = times.length;
     const med = (a) => { a = a.filter((x) => x != null).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
@@ -613,6 +612,17 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
       else if (p.onsetPostWin > 0) { let c = 0; for (let k = on; k < Math.min(n, on + p.onsetPostWin); k++) if (mv[k] >= p.moveTh) c++; postOk = c <= maxMove; }
       // 静止による入眠（useStill）: 心拍の揺らぎを問わず、脈拍が睡眠中の水準（中央値＋onsetHrMargin 以下）で、
       // その後 onsetStillMin 分まったく体動がなければ入眠とする（単発の脈拍の跳ね上がりで入眠が遅れるのを防ぐ）
+      if (useStill === 'drop') {
+        // 脈拍の低下による入眠: 起きていた前 onsetDropMin 分より、その後 onsetDropMin 分の脈拍（中央値）が onsetDropHr 拍以上低く、
+        // その水準が睡眠中の中央値＋onsetDropHrMargin 以下で、その後 onsetDropMin 分の体動が onsetDropMaxMove 回以下なら入眠
+        if (wake[on]) continue;
+        const W0 = times[on] - p.onsetDropMin * 60000, W1 = times[on] + p.onsetDropMin * 60000;
+        const pre = [], post = []; let mc = 0;
+        for (let k = 0; k < n; k++) { if (times[k] >= W0 && times[k] < times[on] && hr[k] != null) pre.push(hr[k]); if (times[k] >= times[on] && times[k] < W1) { if (hr[k] != null) post.push(hr[k]); if (mv[k] >= p.moveTh) mc++; } }
+        if (pre.length < 3 || post.length < 5 || mc > p.onsetDropMaxMove) continue;
+        const a0 = med(pre), a1 = med(post);
+        if (a0 - a1 >= p.onsetDropHr && a1 <= ref + p.onsetDropHrMargin) break; else continue;
+      }
       if (useStill) {
         if (!postOk || !hrOk) continue;
         const lim2 = times[on] + p.onsetStillMin * 60000; let k = on, still = true;
@@ -628,6 +638,8 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
     for (let ex = 1; on >= B.e && ex <= (p.onsetRelaxMax || 0); ex++) on = findOn(p.onsetPostMaxMove + ex, false);
     // 静止による入眠の方が早ければ、そちらを採る（onsetStillMin 分）
     if (p.onsetStillMin > 0) { const o2 = findOn(p.onsetPostMaxMove, true); if (o2 < on) on = o2; }
+    // 脈拍の低下による入眠の方が早ければ、そちらを採る（12/20 の夜: 23:18 から体動がなく脈拍が 87→69 に下がったが、揺らぎの条件で 23:58 になっていた）
+    if (p.onsetDropMin > 0) { const o3 = findOn(p.onsetPostMaxMove, 'drop'); if (o3 < on) on = o3; }
     const off = B.e;
     if (off <= on) return null;
     const sv = []; for (let i = on; i <= off; i++) if (!wake[i] && V[i] != null) sv.push(V[i]);
@@ -1253,7 +1265,7 @@ function assignApple(n) {
 }
 
 // ---------- file loading ----------
-async function loadBpi(files) {
+async function loadBpi(files, batch) {
   let ok = 0, msg = [];
   for (const f of files) {
     try {
@@ -1268,6 +1280,8 @@ async function loadBpi(files) {
     } catch (e) { msg.push(`${f.name}: ${e.message}`); }
   }
   nights.sort((a, b) => a.t0 - b.t0);
+  const m = `BPI ${ok}件` + (msg.length ? ' / ' + msg.join(' / ') : '');
+  if (batch) return m;
   status(`${ok}件読み込みました` + (msg.length ? ' / ' + msg.join(' / ') : ''));
   save(); render();
 }
@@ -1293,8 +1307,8 @@ function mergeApple(old, nw) {
   for (const k of Object.keys(old)) if (!(k in out)) out[k] = old[k];
   return out;
 }
-async function loadApple(file) {
-  status('Appleヘルスケアのデータを読み込み中…');
+async function loadApple(file, batch) {
+  if (!batch) status('Appleヘルスケアのデータを読み込み中…');
   try {
     const c = BPI.parseAppleCsv(await file.text());
     appleData = mergeApple(appleData, c);
@@ -1307,12 +1321,34 @@ async function loadApple(file) {
     });
     const dr = c.src && c.src.sleep ? Object.entries(c.src.sleep.dropped) : [];
     const srcMsg = dr.length ? `（睡眠は ${c.src.sleep.used.join('・')} の記録を使用。${dr.map(([k, v]) => `${k} ${v}件`).join('・')} は除外）` : '';
+    const am = `Apple（${file.name}）${srcMsg} — 睡眠ステージ ${c.sleep.length}件・脈拍数 ${c.hr.length}件・呼吸数 ${c.resp.length}件` + (c.bp && c.bp.length ? `・血圧計 ${c.bp.length}件` : '') + (nights.length ? `／更新した夜 ${upd}` : '');
+    if (batch) return am;
     status(`Apple読み込み完了${srcMsg} — 睡眠ステージ ${c.sleep.length}件・脈拍数 ${c.hr.length}件・呼吸数 ${c.resp.length}件` + (c.bp && c.bp.length ? `・血圧計 ${c.bp.length}件` : '') + (nights.length ? `／更新した夜 ${upd}件（ほかの夜は以前のまま）` : '（BPIデータを読み込むと反映されます）'));
     save(); render();
-  } catch (e) { status('エラー: ' + e.message); }
+  } catch (e) { if (batch) return `${file.name}: ${e.message}`; status('エラー: ' + e.message); }
 }
-$('#fBpi').addEventListener('change', (e) => { if (e.target.files.length) loadBpi([...e.target.files]); e.target.value = ''; });
-$('#fApple').addEventListener('change', (e) => { if (e.target.files[0]) loadApple(e.target.files[0]); e.target.value = ''; });
+// CSV の種類を1行目で見分ける: Appleヘルスケア＝見出しに startDate と type がある、BPI＝「測定間隔」で始まる。どちらでもなければ 'other'
+async function csvKind(f) {
+  const head = (await f.slice(0, 2000).text()).replace(/^\uFEFF/, ''), first = head.split(/\r?\n/)[0], cols = first.split(',').map((c) => c.replace(/"/g, '').trim().toLowerCase());
+  if (cols.includes('type') && cols.some((c) => ['startdate', 'start date', '開始日'].includes(c))) return 'apple';
+  if (/^"?測定間隔/.test(first)) return 'bpi';
+  return 'other';
+}
+// BPI と Apple の CSV を1つのボタン（とドロップ）で読む。Apple を先に重ねてから BPI を読むので、どちらの順で選んでも夜に Apple が割り当たる
+async function loadCsv(files) {
+  const apl = [], bpi = [], bad = [];
+  for (const f of files) { const k = await csvKind(f); (k === 'apple' ? apl : k === 'bpi' ? bpi : bad).push(f); }
+  // 見分けられないファイルも BPI として試し、測定データが読めなければ「BPI でも Apple でもない」とする
+  for (const f of bad) { try { BPI.parseBPICsv(await f.text()).rows.some((r) => r.t != null) ? bpi.push(f) : null; } catch (e) { /* 読めない */ } }
+  const other = bad.filter((f) => !bpi.includes(f)).map((f) => `${f.name}: BPI でも Apple でもないファイルです`);
+  if (apl.length) status('Appleヘルスケアのデータを読み込み中…');
+  const msg = [];
+  for (const f of apl) msg.push(await loadApple(f, true));
+  if (bpi.length) msg.push(await loadBpi(bpi, true));
+  status((apl.length || bpi.length ? '読み込み完了: ' : '') + [...msg, ...other].join(' ／ '));
+  save(); render();
+}
+$('#fCsv').addEventListener('change', (e) => { if (e.target.files.length) loadCsv([...e.target.files]); e.target.value = ''; });
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
 addEventListener('dragleave', () => document.body.classList.remove('drag'));
 addEventListener('drop', async (e) => {
@@ -1320,9 +1356,7 @@ addEventListener('drop', async (e) => {
   const fs = [...e.dataTransfer.files]; const bpi = [], apl = [];
   for (const f of fs.filter((f) => /\.json$/i.test(f.name))) await loadSaved(f);
   fs.splice(0, fs.length, ...fs.filter((f) => !/\.json$/i.test(f.name)));
-  for (const f of fs) { const head = await f.slice(0, 400).text(); (/type|startdate|開始日/i.test(head.split('\n')[0]) ? apl : bpi).push(f); }
-  if (bpi.length) await loadBpi(bpi);
-  if (apl.length) await loadApple(apl[0]);
+  if (fs.length) await loadCsv(fs);
 });
 
 // ---------- データの保存（ファイル）と読込 ----------
@@ -1975,7 +2009,7 @@ function nightView(n) {
   const head = `<div class="headline"><h2>${esc(fDs(nd(n)))}<span class="wd${ud(nd(n)).getUTCDay()}">(${WD[ud(nd(n)).getUTCDay()]})</span>　降下度 ${fP(st.AC.drop)}　変動指数 ${fN(BPI.isNum(W11) ? W11 : NaN)}</h2><span>${esc(n.name)}</span></div>`;
   const notes = [];
   if (!a.apple && appleData) notes.push('この夜には Apple Watch のデータが適用されていません。');
-  if (!a.apple && !appleData) notes.push('Apple Watch と比較するには「Appleヘルスケア（CSV）読込」から読み込んでください。');
+  if (!a.apple && !appleData) notes.push('Apple Watch と比較するには、Appleヘルスケアの CSV を「CSV読込」から読み込んでください。');
   const warn = (notes.length ? `<div class="warn">${notes.map(esc).join('<br>')}</div>` : '') + (r.onset == null ? `<div class="warn">入眠時刻を判定できませんでした。「判定の設定」で判定開始時刻や閾値を調整してください。</div>` : '');
   // 入眠・起床・睡眠時間は「BPI判定／ML判定」の選択に合わせる
   const jAI = n.judge === 'ai' && a.model, jLbl = jAI ? 'ML' : 'BPI';
@@ -2370,7 +2404,7 @@ function drawSummary() {
 function render() {
   renderTabs();
   const v = $('#view');
-  if (!nights.length) { v.innerHTML = $('#empty') ? v.innerHTML : `<div class="empty"><b>BPIの計測CSVを読み込んでください</b>上の「BPIデータ（CSV）読込」から選ぶか、この画面にファイルをドロップします。</div>`; return; }
+  if (!nights.length) { v.innerHTML = $('#empty') ? v.innerHTML : `<div class="empty"><b>BPIの計測CSVを読み込んでください</b>上の「CSV読込」から選ぶか、この画面にファイルをドロップします。</div>`; return; }
   if (current !== 'sum' && !nights.some((n) => n.id === current)) current = nights[0].id;
   if (current === 'sum' && nights.length < 2) current = nights[0].id;
   if (typeof Plotly === 'undefined') {
