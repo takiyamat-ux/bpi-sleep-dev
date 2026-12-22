@@ -1788,7 +1788,7 @@ const toMs = (v) => (typeof v === 'number' ? v : new Date(String(v).trim().repla
 // 横軸の種類: 'date'（時刻）／'idx'（集計の夜の並びなど、番号で位置が決まる軸）／null（操作しない）
 function xKind(el) { const xa = el && el.layout && el.layout.xaxis; if (!xa) return null; if (xa.type === 'date') return 'date'; if (xa.type === 'multicategory') return null; return 'idx'; }
 const xOut = (el, v) => (xKind(el) === 'date' ? iso(v) : v);
-const xMinSpan = (el) => (xKind(el) === 'date' ? 5 * 60000 : 1);
+const xMinSpan = (el) => (xKind(el) === 'date' ? 30000 : 1); // 指で拡大できる最小の時間幅（30秒。以前は5分で、秒の目盛りまで広げられなかった）
 function xCur(el) { const xa = el.layout && el.layout.xaxis, f = el._fullLayout && el._fullLayout.xaxis; const r = (xa && xa.range) || (f && f.range); return r ? r.map(toMs) : null; }
 function xExtent(el) {
   if (xKind(el) === 'date') return dataExtent(el);
