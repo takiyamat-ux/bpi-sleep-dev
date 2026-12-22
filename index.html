@@ -176,7 +176,8 @@ main{padding:12px 0 60px}
 .memo textarea:focus{outline:none}.memo:focus-within{outline:2px solid #e0c64a}
 .phead{display:flex;align-items:center;gap:12px;margin-bottom:8px}.phead h3{margin:0}
 .mini{min-height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:13px;cursor:pointer}.mini:hover{background:var(--bg)}
-.rawov>.confirm{height:auto;width:auto;display:block;overflow:visible}
+.rawov>.cfL{margin:6px 0 12px;padding-left:18px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
+.confirm{height:auto;width:auto;display:block;overflow:visible}
 .confirm{background:var(--card);color:var(--ink);border-radius:14px;padding:20px 22px;max-width:520px;box-shadow:0 20px 50px -20px rgba(0,0,0,.5)}.confirm h3{margin:0 0 8px;font-size:18px}.confirm p{margin:0 0 16px;font-size:14px;line-height:1.7}.cfB{display:flex;flex-wrap:wrap;gap:8px}.cfB .btn{min-height:38px;font-size:14px}.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}.confirm .btn:not(.pri):not(.ghost){background:var(--night);color:#fff}
 .rawov{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:20px}.rawov>div{background:var(--card);color:var(--ink);border-radius:12px;width:min(1200px,100%);height:min(90vh,100%);display:flex;flex-direction:column;overflow:hidden}.rawov iframe{flex:1;border:0;width:100%;background:#fff}.rawov .rh{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}
 .bar>details.set .setbody{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 10px 24px -10px rgba(0,0,0,.35)}
@@ -1134,11 +1135,13 @@ const iso = (ms) => (ms == null ? null : ud(ms).toISOString().slice(0, 19).repla
 const vn = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
 const dayStart = (ms) => Math.floor(ms / DAY) * DAY;
 // その夜の日付（夕方の日付）: 0時〜8時前に測定を始めたデータは前日の夜とみなす
-const nightDay = (t0) => { const d = dayStart(t0); return t0 - d < 8 * HOUR ? d - DAY : d; };
-const nd = (n) => nightDay(n.t0);
+const NIGHT_EDGE_H = 4; // この時刻（夜中4時）より前に始まったデータは前の日の夜（以前は8時。早起きの人が8時前に着けると前日になってしまうため 12/22 に変更）
+const nightDay = (t0) => { const d = dayStart(t0); return t0 - d < NIGHT_EDGE_H * HOUR ? d - DAY : d; };
+const nd = (n) => { if (n.day != null) return n.day; const k = parseInt(n.id, 10); return Number.isFinite(k) && k > 1e11 ? k : nightDay(n.t0); }; // 夜の日付。保存済みの夜は id（その夜の日付）を使うので、区切りの時刻を変えても日付は変わらない // 何日分もの CSV を分けた夜は n.day（その夜の日付）を使う
 // 以前の版で、0時以降に測定を始めた夜の判定開始時刻が翌日 22:30 になっていたものを直す（変更していない場合だけ）
 function fixNightStart(n) {
   if (!n || !n.thr || n.t0 == null) return false;
+  if (n.day != null) return false;
   const old = dayStart(n.t0) + 22.5 * HOUR, now = nightDay(n.t0) + 22.5 * HOUR;
   if (old !== now && n.thr.SLP_ST === old) { n.thr.SLP_ST = now; return true; }
   return false;
@@ -1220,14 +1223,36 @@ if (appleData) { let changed = false; for (const n of nights) if (!n.appleAssign
 let stTimer = 0;
 const status = (t) => { $('#status').textContent = t; clearTimeout(stTimer); if (t && !/…$/.test(t)) stTimer = setTimeout(() => { $('#status').textContent = ''; }, 4000); };
 
-function newNight(parsed, name) {
+// リアルタイムモードの CSV（ファイル名が BPI_rtm_～）。中身の形式は同じだが睡眠判定はできないので、集計・推移・レーダーには入れない
+const isRtmName = (name) => /BPI_rtm_/i.test(String(name || ''));
+const sleepNights = () => nights.filter((x) => !x.rtm);
+const dLab = (n) => fDs(nd(n)) + (n.rtm ? `R${n.rtm}` : ''); // タブ・見出しの日付（rtm は R1, R2…）
+function newNight(parsed, name, day) {
   const skipped = parsed.rows.filter((r) => r.t == null).length;
   const rows = parsed.rows.filter((r) => r.t != null); // 日時を読めない行は除く
   if (!rows.length) throw new Error('測定データが見つかりませんでした');
   parsed = { ...parsed, rows };
-  const t0 = rows[0].t;
-  return { id: String(nightDay(t0)), name, t0, settings: parsed.settings, rows: parsed.rows,
-    thr: { ...BPI.DEFAULT_THR, SLP_ST: nightDay(t0) + 22.5 * HOUR }, range: 'sleep', appleAssigned: null, skipped };
+  const t0 = rows[0].t, D = day != null ? day : nightDay(t0);
+  const n = { id: String(D), name, t0, settings: parsed.settings, rows: parsed.rows,
+    thr: { ...BPI.DEFAULT_THR, SLP_ST: D + 22.5 * HOUR }, range: 'sleep', appleAssigned: null, skipped };
+  if (day != null) n.day = day;
+  return n;
+}
+// 何日分もまとめて測った CSV（日付が3日以上＝0時を2回以上またぐ）は、12:00 を区切りに夜ごとに分ける。
+// ・初日の 4:00〜12:00 のデータは初日の夜に入れる（4:00 より前に始まったデータは前の日の夜）
+// ・最後の区切りが 0時をまたがない（昼だけ）なら、前の夜に入れる
+// 0時を1回しかまたがない（例 12/20 10:00〜12/21 18:00）は分けずに1つの夜（12/20）のまま。返り値は [{ day, rows }]（day が null なら従来どおり）
+function splitDays(rows) {
+  const ok = rows.filter((r) => r.t != null);
+  if (!ok.length) return [{ day: null, rows }];
+  const d0 = dayStart(ok[0].t), d1 = dayStart(ok[ok.length - 1].t);
+  if ((d1 - d0) / DAY < 2) return [{ day: null, rows }];
+  const D0 = nightDay(ok[0].t), key = (t) => Math.max(D0, dayStart(t - 12 * HOUR)); // その時刻が入る夜の日付（12:00〜翌12:00）。初日の 4:00〜12:00 は初日へ
+  const parts = [];
+  for (const r of ok) { const k = key(r.t); const last = parts[parts.length - 1]; if (last && last.day === k) last.rows.push(r); else parts.push({ day: k, rows: [r] }); }
+  const tail = parts[parts.length - 1];
+  if (parts.length > 1 && tail.rows[tail.rows.length - 1].t < tail.day + DAY) { parts.pop(); parts[parts.length - 1].rows.push(...tail.rows); } // 昼だけの最後は前の夜へ
+  return parts;
 }
 function result(n) {
   const k = n.id; let c = cache.get(k);
@@ -1265,18 +1290,31 @@ function assignApple(n) {
 }
 
 // ---------- file loading ----------
-async function loadBpi(files, batch) {
+async function loadBpi(files, batch, skipMap) {
   let ok = 0, msg = [];
   for (const f of files) {
     try {
-      const txt = await f.text();
-      const n = newNight(BPI.parseBPICsv(txt), f.name);
+      const txt = await f.text(), parsed = BPI.parseBPICsv(txt);
+      const parts = isRtmName(f.name) ? [{ day: null, rows: parsed.rows }] : splitDays(parsed.rows);
+      if (parts.length > 1) msg.push(`${f.name}: ${parts.length}夜に分けました（${parts.map((q) => fDs(q.day)).join('・')}）`);
+      for (const part of parts) {
+      const sk = skipMap && skipMap.get(f), r0 = part.rows.find((x) => x.t != null);
+      if (sk && r0 && sk.has(part.day != null ? part.day : nightDay(r0.t))) continue; // 確認で「同じ日付は読み込まない」を選んだ夜
+      const n = newNight({ ...parsed, rows: part.rows }, f.name, part.day);
       n.setList = readSetList(txt);
       assignApple(n);
-      const i = nights.findIndex((x) => x.id === n.id || nd(x) === nd(n)); // 同じ夜（以前の版の id も含む）は置き換える
+      if (isRtmName(f.name)) {
+        // リアルタイムモードの CSV（BPI_rtm_～）: 睡眠判定はしないので、夜のデータは上書きせず、同じ日付の R1, R2… として足す。
+        // 同じファイル名をもう一度読んだときは、その R の番号のまま置き換える
+        const day = String(nightDay(n.t0)), same = nights.find((x) => x.rtm && x.name === f.name && x.id.startsWith(day + 'R'));
+        n.rtm = same ? same.rtm : 1 + Math.max(0, ...nights.filter((x) => x.rtm && x.id.startsWith(day + 'R')).map((x) => x.rtm));
+        n.id = `${day}R${n.rtm}`; n.range = 'all';
+      }
+      const i = nights.findIndex((x) => x.id === n.id || (!n.rtm && !x.rtm && (nd(x) === nd(n) || x.t0 === n.t0))); // 同じ夜（以前の版の id も含む）は置き換える。rtm 同士・rtm と夜は別
       if (i >= 0) { if (nights[i].id !== n.id) cache.delete(nights[i].id); nights[i] = n; } else nights.push(n);
       cache.delete(n.id); current = n.id; ok++;
       if (n.skipped) msg.push(`${f.name}: 日時を読み取れない ${n.skipped} 行を除外`);
+      }
     } catch (e) { msg.push(`${f.name}: ${e.message}`); }
   }
   nights.sort((a, b) => a.t0 - b.t0);
@@ -1341,12 +1379,41 @@ async function loadCsv(files) {
   // 見分けられないファイルも BPI として試し、測定データが読めなければ「BPI でも Apple でもない」とする
   for (const f of bad) { try { BPI.parseBPICsv(await f.text()).rows.some((r) => r.t != null) ? bpi.push(f) : null; } catch (e) { /* 読めない */ } }
   const other = bad.filter((f) => !bpi.includes(f)).map((f) => `${f.name}: BPI でも Apple でもないファイルです`);
+  // 同じ日付の夜がすでにある BPI の CSV（rtm 以外）は、上書きしてよいか確認する（別の人のデータを間違えて読み込んだときのため）
+  const dup = [];
+  for (const f of bpi) {
+    if (isRtmName(f.name)) continue;
+    try { const rows = BPI.parseBPICsv(await f.text()).rows, r = rows.find((x) => x.t != null); if (!r) continue;
+      for (const q of splitDays(rows)) { const D = q.day != null ? q.day : nightDay(r.t), t0 = (q.rows.find((x) => x.t != null) || r).t, old = sleepNights().find((x) => nd(x) === D || x.t0 === t0); if (old) dup.push({ f, old, D }); } } catch (e) { /* 読めないファイルは後でエラー表示 */ }
+  }
+  let skipped = []; const skipMap = new Map();
+  if (dup.length) {
+    const k = await askDup(dup);
+    if (k === 'cancel') { status('読み込みを取り消しました'); return; }
+    if (k === 'skip') { skipped = dup; dup.forEach((d) => { if (!skipMap.has(d.f)) skipMap.set(d.f, new Set()); skipMap.get(d.f).add(d.D); }); } // 重なる日付（夜）だけ読まない
+  }
   if (apl.length) status('Appleヘルスケアのデータを読み込み中…');
   const msg = [];
+  if (skipped.length) msg.push(`同じ日付があるため読み込まなかった ${skipped.length}夜（${skipped.map((d) => `${fDs(d.D)} ${d.f.name}`).join('、')}）`);
   for (const f of apl) msg.push(await loadApple(f, true));
-  if (bpi.length) msg.push(await loadBpi(bpi, true));
+  if (bpi.length) msg.push(await loadBpi(bpi, true, skipMap));
   status((apl.length || bpi.length ? '読み込み完了: ' : '') + [...msg, ...other].join(' ／ '));
   save(); render();
+}
+function askDup(dup) {
+  return new Promise((res) => {
+    const ov = document.createElement('div'); ov.className = 'rawov';
+    const li = dup.map(({ f, old }) => `<li><b>${esc(fDs(nd(old)))}</b>　今のデータ「${esc(old.name)}」 → 読み込むファイル「${esc(f.name)}」</li>`).join('');
+    ov.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-labelledby="cfT"><h3 id="cfT">同じ日付のデータがあります</h3>
+      <p>利用者「${esc(curUser().name)}」には、次の日付のデータがすでにあります。上書きすると、今のデータ（メモ・ラベルを含む）は読み込むファイルに置き換わります。別の人のデータでないか確かめてください。</p>
+      <ul class="cfL">${li}</ul>
+      <div class="cfB"><button class="btn pri" data-cf="over">上書きする</button><button class="btn" data-cf="skip">同じ日付は読み込まない</button><button class="btn ghost" data-cf="cancel">キャンセル</button></div></div>`;
+    document.body.appendChild(ov);
+    ov.querySelector('[data-cf=skip]').focus();
+    const done = (k) => { ov.remove(); res(k); };
+    ov.addEventListener('click', (e) => { const b = e.target.closest('[data-cf]'); if (!b && e.target !== ov) return; done(b ? b.dataset.cf : 'cancel'); });
+    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') done('cancel'); });
+  });
 }
 $('#fCsv').addEventListener('change', (e) => { if (e.target.files.length) loadCsv([...e.target.files]); e.target.value = ''; });
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
@@ -1436,15 +1503,15 @@ renderUsers();
 // タブの削除は誤操作を防ぐため、(1) 選択中のタブだけに ✕ を表示し、(2) ✕ の後に「削除」をもう一度押して確定、(3) 削除後しばらくは「元に戻す」で復元できる
 let delArm = null, delTimer = 0, lastDeleted = null, undoTimer = 0;
 function renderTabs() {
-  const t = nights.slice().sort((p, q) => q.t0 - p.t0).map((n) => {
+  const t = nights.slice().sort((p, q) => nd(q) - nd(p) || (q.rtm || 0) - (p.rtm || 0) || q.t0 - p.t0).map((n) => { // 新しい日付が左。同じ日付は R2, R1, 夜の順
     const sel = n.id === current;
     const x = !sel ? '' : delArm === n.id
       ? `<span class="x arm" data-del="${esc(n.id)}" title="もう一度押すと削除します">削除</span>`
       : `<span class="x" data-arm="${esc(n.id)}" title="この夜を削除" aria-label="削除">✕</span>`;
     const wd = ud(nd(n)).getUTCDay();
-    return `<button class="tab${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" role="tab" data-id="${esc(n.id)}" aria-selected="${sel}">${esc(fDs(nd(n)))}${x}</button>`;
+    return `<button class="tab${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" role="tab" data-id="${esc(n.id)}" aria-selected="${sel}">${esc(dLab(n))}${x}</button>`;
   });
-  if (nights.length > 1) t.unshift(`<button class="tab" role="tab" data-id="sum" aria-selected="${current === 'sum'}">集計</button>`);
+  if (sleepNights().length > 1) t.unshift(`<button class="tab" role="tab" data-id="sum" aria-selected="${current === 'sum'}">集計</button>`);
   $('#tabs').innerHTML = t.join('');
 }
 function disarm() { if (delArm) { delArm = null; clearTimeout(delTimer); renderTabs(); } }
@@ -1907,14 +1974,14 @@ function toggleView(el) {
 // 血圧計（Apple ヘルスケア）の測定値をどの夜のタブに出すか: その夜の日付の 12時〜翌日 12時（BPI データがその外まであれば広げる）。
 // 次の夜のタブがあれば、その夜の範囲の始まりまで。BPI データのない日（タブのない日）の測定は出さない
 function nightWin(n) {
-  const D = nightDay(n.t0), t1 = n.rows[n.rows.length - 1].t;
+  const D = nd(n), t1 = n.rows[n.rows.length - 1].t;
   return [Math.min(D + 12 * HOUR, n.rows[0].t), Math.max(D + DAY + 12 * HOUR, t1)];
 }
 function bpFor(n) {
   const bp = appleData && Array.isArray(appleData.bp) ? appleData.bp : [];
   if (!bp.length || !n.rows || !n.rows.length) return [];
   let [w0, w1] = nightWin(n);
-  const nx = nights.filter((m) => m !== n && m.rows && m.rows.length && nightDay(m.t0) > nightDay(n.t0)).sort((x, y) => x.t0 - y.t0)[0];
+  const nx = sleepNights().filter((m) => m !== n && m.rows && m.rows.length && nd(m) > nd(n)).sort((x, y) => x.t0 - y.t0)[0];
   if (nx) w1 = Math.min(w1, nightWin(nx)[0]);
   return bp.filter((b) => b[0] >= w0 && b[0] < w1);
 }
@@ -2006,11 +2073,12 @@ function nightView(n) {
   const sAI = n.judge === 'ai' && a.statsAI ? a.statsAI : null;
   const st = sAI ? sAI.blocks : a.stats, W11 = sAI ? sAI.W11 : a.W11, X11 = sAI ? sAI.X11 : a.X11;
   const aplSleep = aps && aps.start != null ? (aps.end - aps.start) / 1000 : null;
-  const head = `<div class="headline"><h2>${esc(fDs(nd(n)))}<span class="wd${ud(nd(n)).getUTCDay()}">(${WD[ud(nd(n)).getUTCDay()]})</span>　降下度 ${fP(st.AC.drop)}　変動指数 ${fN(BPI.isNum(W11) ? W11 : NaN)}</h2><span>${esc(n.name)}</span></div>`;
+  const head = `<div class="headline"><h2>${esc(dLab(n))}<span class="wd${ud(nd(n)).getUTCDay()}">(${WD[ud(nd(n)).getUTCDay()]})</span>　降下度 ${fP(st.AC.drop)}　変動指数 ${fN(BPI.isNum(W11) ? W11 : NaN)}</h2><span>${esc(n.name)}</span></div>`;
   const notes = [];
   if (!a.apple && appleData) notes.push('この夜には Apple Watch のデータが適用されていません。');
   if (!a.apple && !appleData) notes.push('Apple Watch と比較するには、Appleヘルスケアの CSV を「CSV読込」から読み込んでください。');
-  const warn = (notes.length ? `<div class="warn">${notes.map(esc).join('<br>')}</div>` : '') + (r.onset == null ? `<div class="warn">入眠時刻を判定できませんでした。「判定の設定」で判定開始時刻や閾値を調整してください。</div>` : '');
+  if (n.rtm) notes.unshift('リアルタイムモード（BPI_rtm_～）のデータです。睡眠判定の結果は参考で、集計には入れません。');
+  const warn = (notes.length ? `<div class="warn">${notes.map(esc).join('<br>')}</div>` : '') + (r.onset == null && !n.rtm ? `<div class="warn">入眠時刻を判定できませんでした。「判定の設定」で判定開始時刻や閾値を調整してください。</div>` : '');
   // 入眠・起床・睡眠時間は「BPI判定／ML判定」の選択に合わせる
   const jAI = n.judge === 'ai' && a.model, jLbl = jAI ? 'ML' : 'BPI';
   const jOn = jAI ? a.model.onset : r.onset, jOff = jAI ? a.model.wake : r.wake;
@@ -2196,7 +2264,7 @@ function drawNight(n) {
   const msPx = (id) => { const el = $('#' + id), w = Math.max(100, (el ? el.clientWidth : 360) - 112), t0 = Date.parse(String(xr[0]).replace(' ', 'T')), t1 = Date.parse(String(xr[1]).replace(' ', 'T')); return isFinite(t0) && isFinite(t1) ? (t1 - t0) / w : 0; }; // 横 1px が何ミリ秒か
   // ダブルクリック（2回タップ）で切り替える2つの表示範囲
   viewRanges = { sleep: xRange({ ...n, range: 'sleep' }, a), all: xRange({ ...n, range: 'all' }, a) };
-  const xa = { type: 'date', range: xr, tickformat: '%H:%M', gridcolor: gc, title: { text: '時刻', standoff: 4 } };
+  const xa = { type: 'date', range: xr, tickformatstops: [{ dtickrange: [null, 60000], value: '%H:%M:%S' }, { dtickrange: [60000, null], value: '%H:%M' }], gridcolor: gc, /* 目盛りの間隔が1分より細かいときは秒まで */ title: { text: '時刻', standoff: 4 } };
   // 推定血圧と脈拍
   const ac = col(c.AC), ad = col(c.AD), hr = col(c.Fc).map((v) => (v === 0 ? null : v)), P = col(c.P), T = col(c.T), G = col(c.Gc), Y = col(c.Y), Z = col(c.Z), BA = col(c.BA);
   const bx = [], by = []; P.forEach((v, i) => { if (v) { bx.push(x[i], x[i], null); by.push(0, v, null); } });
@@ -2282,7 +2350,7 @@ function drawNight(n) {
 // ---------- summary (集計) ----------
 function summaryRows() {
   // 睡眠データ（BPI判定・ML判定・Apple のいずれか）がある夜だけ。日付は曜日付き
-  return nights.map((n) => { const a = result(n), aps = a.apple?.summary; return { n, a, d: `${fDs(nd(n))}(${WD[ud(nd(n)).getUTCDay()]})`, aps }; })
+  return sleepNights().map((n) => { const a = result(n), aps = a.apple?.summary; return { n, a, d: `${fDs(nd(n))}(${WD[ud(nd(n)).getUTCDay()]})`, aps }; })
     .filter((s) => s.a.res.sleepSec != null || (s.a.model && s.a.model.sleepSec != null) || (s.aps && s.aps.start != null));
 }
 function summaryView() {
@@ -2406,7 +2474,7 @@ function render() {
   const v = $('#view');
   if (!nights.length) { v.innerHTML = $('#empty') ? v.innerHTML : `<div class="empty"><b>BPIの計測CSVを読み込んでください</b>上の「CSV読込」から選ぶか、この画面にファイルをドロップします。</div>`; return; }
   if (current !== 'sum' && !nights.some((n) => n.id === current)) current = nights[0].id;
-  if (current === 'sum' && nights.length < 2) current = nights[0].id;
+  if (current === 'sum' && sleepNights().length < 2) current = nights[0].id;
   if (typeof Plotly === 'undefined') {
     // グラフ部品（Plotly）はインターネットから読み込む。読み込めないときは理由と対処を出す
     v.innerHTML = window.__plotlyFailed || document.readyState === 'complete'
@@ -2439,7 +2507,7 @@ $('#view').addEventListener('click', (e) => {
   const tb = e.target.closest('[data-thr]'), rs = e.target.closest('[data-reset]');
   if (tb || rs) {
     if (tb) { const k = tb.dataset.thr, step = THR.find((t) => t[0] === k)[2]; n.thr[k] = Math.round((n.thr[k] + step * +tb.dataset.d) * 1000) / 1000; }
-    else { n.thr = { ...BPI.DEFAULT_THR, SLP_ST: nightDay(n.t0) + 22.5 * HOUR }; }
+    else { n.thr = { ...BPI.DEFAULT_THR, SLP_ST: nd(n) + 22.5 * HOUR }; }
     cache.delete(n.id); save(); render(); $('details.set').open = true;
   }
 });
