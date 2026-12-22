@@ -179,8 +179,8 @@ main{padding:12px 0 60px}
 .rawov>.lbl{display:flex;align-items:center;gap:8px;margin:6px 0 14px;font-size:16px}.lbl input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border:1px solid #c9ccd8;border-radius:8px}
 .tab{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .lblErr{color:#c0392b;font-size:13px;margin:-6px 0 10px}
-.tab.thelp{width:26px;min-width:26px;height:26px;min-height:26px;padding:0;margin:auto 4px auto 0;border-radius:50%;border:1.5px solid #b9bfe0;justify-content:center;font-weight:800;font-size:14px;align-self:center}
-.hq{margin-left:8px;width:24px;height:24px;border-radius:50%;border:1.5px solid #8a90b0;background:none;color:#5d6380;font-weight:800;font-size:13px;cursor:pointer;vertical-align:2px}
+.tab.thelp{width:19px;min-width:19px;height:19px;min-height:19px;padding:0;margin:auto 2px auto 0;border-radius:50%;border:1.2px solid #9aa0c8;justify-content:center;font-weight:800;font-size:11px;line-height:1;align-self:center}
+.hq{margin-left:6px;width:19px;height:19px;padding:0;border-radius:50%;border:1.2px solid #8a90b0;background:none;color:#5d6380;font-weight:800;font-size:11px;line-height:1;cursor:pointer;vertical-align:2px}
 .confirm.help{max-height:86vh;overflow:auto}.confirm.help h4{margin:12px 0 2px;font-size:14px}.confirm.help p{margin:0;font-size:13px;line-height:1.6}
 .cfL{margin:6px 0 12px;padding-left:18px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
 .confirm{height:auto;width:auto;display:block;overflow:visible}
@@ -1519,7 +1519,7 @@ function renderTabs() {
       ? `<span class="x arm" data-del="${esc(n.id)}" title="もう一度押すと削除します">削除</span>`
       : `<span class="x" data-arm="${esc(n.id)}" title="この夜を削除" aria-label="削除">✕</span>`;
     const wd = ud(nd(n)).getUTCDay();
-    return `<button class="tab${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" role="tab" data-id="${esc(n.id)}" aria-selected="${sel}">${esc(dLab(n))}${x}</button>`;
+    return `<button class="tab${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" role="tab" data-id="${esc(n.id)}" aria-selected="${sel}" title="${esc(dLab(n))}">${esc(n.rtm ? `R${n.rtm}${n.label || ''}` : dLab(n))}${x}</button>`; // rtm のタブは短く R1, R2…（日付は開いた画面の見出しに出る）
   });
   t.unshift('<button class="tab thelp" data-help="1" title="タブの使い方" aria-label="タブの使い方">?</button>'); // タブのヘルプ（左端）
   if (sleepNights().length > 1) t.splice(1, 0, `<button class="tab" role="tab" data-id="sum" aria-selected="${current === 'sum'}">集計</button>`);
@@ -1547,7 +1547,7 @@ function tabHelp() {
       <br>・同じ日付の CSV を読み込んでも上書きされず、標準のタブ（12/20）が別にできます
       <br>文字を消すと標準のタブに戻ります。ただし同じ日付の標準のタブがあるときは戻せません。</p>
     <h4>入れ替えの例</h4><p>12/20 と 12/20秋山 を入れ替えたいとき：<br>① 12/20 を長押しして「秋山2」などを足す（標準のタブがなくなる）<br>② 12/20秋山 を長押しして文字を消す（これが標準の 12/20 になる）</p>
-    <h4>R1・R2（リアルタイムモード）</h4><p>ファイル名が BPI_rtm_ で始まる CSV は、日付の後ろに R1・R2… を付けた別のタブになります。睡眠の判定はせず、集計・推移には入れません。同じファイルをもう一度読むと置き換わります。</p>
+    <h4>R1・R2（リアルタイムモード）</h4><p>ファイル名が BPI_rtm_ で始まる CSV は、R1・R2… という別のタブになります（タブは日付順に並び、開くと見出しに 12/22R1 のように日付が出ます）。睡眠の判定はせず、集計・推移には入れません。とっておくデータと同じく、通常の CSV を読み込んでも上書きされません（同じ rtm ファイルをもう一度読んだときだけ置き換わります）。</p>
     <h4>同じ日付の CSV を読み込んだとき</h4><p>標準のタブがすでにあれば、上書きしてよいか確認します（「上書きする」「同じ日付は読み込まない」「キャンセル」）。別の人のデータを間違えて読み込まないためです。</p>
     <h4>何日分もまとめた CSV</h4><p>日付が3日以上にまたがる CSV は、12:00 を区切りに夜ごとのタブに分けます。夜中4時より前に始まったデータは前の日の夜になります。</p>
     <h4>タブの削除</h4><p>選んでいるタブの ✕ → 赤い「削除」で消えます。消した直後は「元に戻す」で戻せます。</p>
