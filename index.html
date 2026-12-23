@@ -947,7 +947,7 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
     const rng = (a, r1, r2) => { const o = []; for (let r = Math.max(1, Math.min(r1, r2)); r <= Math.min(LAST, Math.max(r1, r2)); r++) o.push(a[r]); return o; };
 
     for (let r = 13; r <= LAST; r++) {
-      P[r] = F(() => (cmp(H[r], 12) < 0 ? 0 : N(H[r]) * P8));
+      P[r] = F(() => (cmp(H[r], 12) < 0 ? 0 : N(H[r]) * P8)); /* 日別シートの P列・T列 =IF(H14<12,…)（Ver4.15: 12以上が体動あり） */
       T[r] = F(() => (cmp(H[r], 12) < 0 ? N(H[r]) * 3 : -1));
       S[r] = r === 13 ? F(() => (cmp(Fc[r], 0) === 0 ? NA : Fc[r])) : F(() => (cmp(Fc[r], 0) === 0 ? (S[r - 1] === null ? 0 : (isErr(S[r - 1]) ? (() => { throw S[r - 1]; })() : S[r - 1])) : Fc[r]));
       AY[r] = B[r] !== null ? B[r] : NA;
@@ -957,7 +957,7 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
     V[13] = HR0;
     for (let r = 14; r <= LAST; r++) {
       V[r] = F(() => {
-        const c1 = cmp(H[r - 1], 15) > 0;
+        const c1 = cmp(H[r - 1], 11) > 0; /* 体動あり（12以上）。日別シートの V列 =IF(OR(H13>11,…)) */
         const c2 = (N(S[r]) - N(V[r - 1])) > N(V[r - 1]) * 0.15;
         return (c1 || c2) ? AVG(rng(V, r - 3, r - 1)) : N(S[r]);
       });
