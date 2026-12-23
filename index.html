@@ -124,7 +124,7 @@ body{touch-action:pan-y pinch-zoom}
       <span class="status" id="status" role="status"></span>
       <span class="store">
         <button class="btn sv" type="button" id="bSave" title="読み込んだ全データ（BPI・Apple・メモ・設定）をファイルに保存"><span class="lg">データ保存</span><span class="sm">保存</span></button>
-        <label class="btn sv" title="「データ保存」で作ったファイルを読み込む（今のデータは入れ替わります）"><span class="lg">保存データ読込</span><span class="sm">読み込み</span><input type="file" id="fSaved"></label>
+        <label class="btn sv" id="lSaved" title="「データ保存」で作ったファイルを読み込む（今のデータは入れ替わります）"><span class="lg">保存データ読込</span><span class="sm">読み込み</span><input type="file" id="fSaved"></label>
       </span>
     </div>
     <nav class="tabs" id="tabs" role="tablist"></nav>
@@ -176,14 +176,15 @@ main{padding:12px 0 60px}
 .memo textarea:focus{outline:none}.memo:focus-within{outline:2px solid #e0c64a}
 .phead{display:flex;align-items:center;gap:12px;margin-bottom:8px}.phead h3{margin:0}
 .mini{min-height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:13px;cursor:pointer}.mini:hover{background:var(--bg)}
-.rawov>.lbl{display:flex;align-items:center;gap:8px;margin:6px 0 14px;font-size:16px}.lbl input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border:1px solid #c9ccd8;border-radius:8px}
+.confirm .lbl{display:flex;align-items:center;gap:8px;margin:6px 0 14px;font-size:16px}.confirm .lbl input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border:1px solid #c9ccd8;border-radius:8px}
 .tab{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .lblErr{color:#c0392b;font-size:13px;margin:-6px 0 10px}
 .tab.thelp{width:19px;min-width:19px;height:19px;min-height:19px;padding:0;margin:auto 2px auto 0;border-radius:50%;border:1.2px solid #9aa0c8;justify-content:center;font-weight:800;font-size:11px;line-height:1;align-self:center}
 .hq{margin-left:6px;width:19px;height:19px;padding:0;border-radius:50%;border:1.2px solid #8a90b0;background:none;color:#5d6380;font-weight:800;font-size:11px;line-height:1;cursor:pointer;vertical-align:2px}
-.confirm.help{max-height:86vh;overflow:auto}.confirm.help h4{margin:12px 0 2px;font-size:14px}.confirm.help p{margin:0;font-size:13px;line-height:1.6}
+.rawov>.confirm.help{max-height:86vh;overflow:auto}.confirm.help h4{margin:12px 0 2px;font-size:14px}.confirm.help p{margin:0;font-size:13px;line-height:1.6}
 .cfL{margin:6px 0 12px;padding-left:18px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
-.confirm{height:auto;width:auto;display:block;overflow:visible}
+.rawov>.confirm{height:auto;width:auto;display:block;overflow:visible} /* 確認の画面は中身の高さだけ */
+.rawov:has(>.confirm){align-items:flex-start;padding-top:9vh} /* 確認の画面は上寄せ */
 .confirm{background:var(--card);color:var(--ink);border-radius:14px;padding:20px 22px;max-width:520px;box-shadow:0 20px 50px -20px rgba(0,0,0,.5)}.confirm h3{margin:0 0 8px;font-size:18px}.confirm p{margin:0 0 16px;font-size:14px;line-height:1.7}.cfB{display:flex;flex-wrap:wrap;gap:8px}.cfB .btn{min-height:38px;font-size:14px}.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}.confirm .btn:not(.pri):not(.ghost){background:var(--night);color:#fff}
 .rawov{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:20px}.rawov>div{background:var(--card);color:var(--ink);border-radius:12px;width:min(1200px,100%);height:min(90vh,100%);display:flex;flex-direction:column;overflow:hidden}.rawov iframe{flex:1;border:0;width:100%;background:#fff}.rawov .rh{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}
 .bar>details.set .setbody{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 10px 24px -10px rgba(0,0,0,.35)}
@@ -1458,7 +1459,25 @@ async function saveToFile() {
   status(`${nights.length}夜分を「${name}」に保存しました`);
   return true;
 }
-$('#bSave').addEventListener('click', () => { saveToFile(); });
+// 保存・読み込みは選んでいる利用者だけが対象であることを、毎回ひと言確認する
+const otherUsers = () => users.list.some((u) => u.id !== curUser().id); // ほかの利用者がいるか（名前は並べない。多いと煩雑なため）
+function userNotice(title, body, okLabel) {
+  return new Promise((res) => {
+    const ov = document.createElement('div'); ov.className = 'rawov';
+    ov.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-labelledby="cfT"><h3 id="cfT">${title}</h3><p>${body}</p>
+      <div class="cfB"><button class="btn pri" data-cf="ok">${okLabel}</button><button class="btn ghost" data-cf="cancel">キャンセル</button></div></div>`;
+    document.body.appendChild(ov); ov.querySelector('[data-cf=ok]').focus();
+    const done = (k) => { ov.remove(); res(k === 'ok'); };
+    ov.addEventListener('click', (e) => { const b = e.target.closest('[data-cf]'); if (!b && e.target !== ov) return; done(b ? b.dataset.cf : 'cancel'); });
+    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') done('cancel'); });
+  });
+}
+$('#bSave').addEventListener('click', async () => {
+  if (!nights.length && !appleData) { status('保存するデータがありません'); return; }
+  const o = otherUsers();
+  const ok = await userNotice('データ保存', `保存するのは、いま選んでいる利用者「<b>${esc(curUser().name)}</b>」のデータ（${nights.length}件）だけです。${o ? `ほかの利用者のデータは<b>このファイルには入りません</b>。ほかの利用者も残したいときは、利用者を切り替えてそれぞれ保存してください。` : ''}`, '保存する');
+  if (ok) saveToFile(); else status('保存を取り消しました');
+});
 
 // 保存データの読込: 今のデータをすべて消してから、ファイルの内容に入れ替える
 async function readSaved(file) {
@@ -1478,11 +1497,12 @@ function replaceWithSaved(d, fname) {
 async function loadSaved(file) {
   let d;
   try { d = await readSaved(file); } catch (e) { status('保存データを読み込めません: ' + e.message); return; }
-  if (!nights.length && !appleData) { replaceWithSaved(d, file.name); return; }
+  const o = otherUsers(), oth = o ? 'ほかの利用者のデータは変わりません。' : '';
+  if (!nights.length && !appleData) { replaceWithSaved(d, file.name); return; } // 対象の利用者は、ファイルを選ぶ前に確認済み
   // 今のデータが消えるので、先に保存するか確認する
   const ov = document.createElement('div'); ov.className = 'rawov';
   ov.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-labelledby="cfT"><h3 id="cfT">今のデータは消えます</h3>
-    <p>「${esc(file.name)}」（${d.nights.length}夜）を読み込むと、利用者「${esc(curUser().name)}」の <b>${nights.length}夜分のデータ</b>（メモ・設定・Apple のデータを含む）は消えて、ファイルの内容に入れ替わります。必要なら先に保存してください。</p>
+    <p>「${esc(file.name)}」（${d.nights.length}夜）を読み込むと、利用者「${esc(curUser().name)}」の <b>${nights.length}夜分のデータ</b>（メモ・設定・Apple のデータを含む）は消えて、ファイルの内容に入れ替わります。${oth}必要なら先に保存してください（保存されるのもこの利用者のデータだけです）。</p>
     <div class="cfB"><button class="btn pri" data-cf="save">保存してから読み込む</button><button class="btn" data-cf="load">保存せずに読み込む</button><button class="btn ghost" data-cf="cancel">キャンセル</button></div></div>`;
   document.body.appendChild(ov);
   ov.querySelector('[data-cf=save]').focus();
@@ -1500,6 +1520,15 @@ async function loadSaved(file) {
   });
   ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { ov.remove(); status('読み込みを取り消しました'); } });
 }
+// 「読み込み」を押したら、ファイルを選ぶ前に、読み込む先の利用者を確認する
+let savedPickOk = false;
+$('#lSaved').addEventListener('click', async (e) => {
+  if (savedPickOk) { savedPickOk = false; return; } // 確認のあとの本当のファイル選択
+  e.preventDefault();
+  const ok = await userNotice('データ読込', `保存データを、いま選んでいる利用者「<b>${esc(curUser().name)}</b>」に読み込みます。${otherUsers() ? 'ほかの利用者のデータは変わりません。' : ''}${nights.length || appleData ? `この利用者の今のデータ（${nights.length}件）は、読み込むファイルの内容に入れ替わります。` : ''}`, 'ファイルを選ぶ');
+  if (!ok) { status('読み込みを取り消しました'); return; }
+  savedPickOk = true; $('#fSaved').click();
+});
 $('#fSaved').addEventListener('change', (e) => { if (e.target.files[0]) loadSaved(e.target.files[0]); e.target.value = ''; });
 $('#selUser').addEventListener('change', (e) => {
   const v = e.target.value;
