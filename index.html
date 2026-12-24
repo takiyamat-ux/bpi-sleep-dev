@@ -1586,10 +1586,10 @@ try { if (window.claude && typeof window.claude.use === 'function') window.claud
 // 今のデータをファイルに保存。保存できたら true
 async function saveToFile() {
   if (!nights.length && !appleData) { status('保存するデータがありません'); return false; }
-  const data = { format: SAVE_FORMAT, version: 1, savedAt: new Date().toISOString(), nights, appleData };
+  const data = { format: SAVE_FORMAT, version: 1, savedAt: new Date().toISOString(), nights, appleData, current }; /* current: 保存したときに開いていたタブ（12/24） */
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const d = new Date(), p2_ = (v) => String(v).padStart(2, '0');
-  const name = `BPI睡眠分析_保存_${curUser().name.replace(/[^\p{L}\p{N} _.-]/gu, '')}_${d.getFullYear()}${p2_(d.getMonth() + 1)}${p2_(d.getDate())}_${p2_(d.getHours())}${p2_(d.getMinutes())}.json`;
+  const name = `BPI睡眠_${curUser().name.replace(/[^\p{L}\p{N} _.-]/gu, '')}_${d.getFullYear()}${p2_(d.getMonth() + 1)}${p2_(d.getDate())}_${p2_(d.getHours())}${p2_(d.getMinutes())}.json`;
   if (dlNS) {
     // claude.ai のアーティファクト上ではダウンロード機能（確認画面あり）で保存する
     try { await dlNS.save({ filename: name, data: blob }); }
@@ -1632,7 +1632,7 @@ function replaceWithSaved(d, fname) {
   cache.clear(); lastDeleted = null;
   appleData = d.appleData || null;
   try { if (appleData) saveApple(); else STORE.removeItem(AKEY); } catch (e) {}
-  current = nights.length ? nights[nights.length - 1].id : null;
+  current = d.current && (d.current === 'sum' || nights.some((n) => n.id === d.current)) ? d.current : (nights.length ? nights[nights.length - 1].id : null); /* 保存したときに開いていたタブに戻す */
   save(); render();
   status(`「${fname}」を読み込みました（${nights.length}夜${nights.length ? `：${fDs(nd(nights[0]))}〜${fDs(nd(nights[nights.length - 1]))}` : ''}）`);
 }
