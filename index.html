@@ -1207,6 +1207,57 @@ details.set:not([open])>summary .sc,details.set[open]>summary .so{display:none}
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js" onerror="window.__plotlyFailed=true"></script>
 <script>
+/* 保存場所: 夜のデータ・Apple のデータ・利用者の一覧は IndexedDB に保存する（12/24）。
+   localStorage は 1つのサイトで 5MB ほどしか入らず、夜が増えると保存できなくなっていたため。IndexedDB はブラウザの空き容量に応じて数百MB以上入る。
+   起動時に IndexedDB の中身を全部読んでから本体（mainScript）を動かす。本体からは STORE.getItem / setItem / removeItem で、localStorage と同じように使う（書き込みは裏で順番に行う）。
+   以前の版で localStorage に保存したデータ（名前が bpi-sleep で始まるもの）は、最初に開いたときに IndexedDB へ移し、localStorage からは消す。
+   IndexedDB が使えないブラウザでは、これまでどおり localStorage を使う。 */
+(() => {
+  const PFX = 'bpi-sleep', mem = new Map();
+  let db = null, chain = Promise.resolve(), started = false;
+  const ls = { getItem: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, setItem: (k, v) => localStorage.setItem(k, v), removeItem: (k) => { try { localStorage.removeItem(k); } catch (e) {} } };
+  const tx = (fn) => new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); fn(t.objectStore('kv')); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error || new Error('IndexedDB')); });
+  const STORE = window.STORE = {
+    idb: false, onError: null,
+    getItem(k) { return this.idb ? (mem.has(k) ? mem.get(k) : null) : ls.getItem(k); },
+    setItem(k, v) {
+      if (!this.idb) return ls.setItem(k, v);
+      v = String(v); mem.set(k, v);
+      chain = chain.then(() => tx((s) => s.put(v, k))).catch((e) => { if (STORE.onError) STORE.onError(e); });
+    },
+    removeItem(k) { if (!this.idb) return ls.removeItem(k); mem.delete(k); chain = chain.then(() => tx((s) => s.delete(k))).catch(() => {}); },
+    usage() { let b = 0; mem.forEach((v, k) => { b += (v.length + k.length) * 2; }); return b; },
+  };
+  const run = () => {
+    if (started) return; started = true;
+    const s = document.getElementById('mainScript'), n = document.createElement('script');
+    n.textContent = s.textContent; document.body.appendChild(n);
+  };
+  const start = () => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', run) : run());
+  let rq;
+  try { rq = indexedDB.open('bpi-sleep', 1); } catch (e) { start(); return; }
+  rq.onupgradeneeded = () => { rq.result.createObjectStore('kv'); };
+  rq.onerror = rq.onblocked = () => start();
+  rq.onsuccess = async () => {
+    db = rq.result;
+    try {
+      await new Promise((res, rej) => {
+        const c = db.transaction('kv').objectStore('kv').openCursor();
+        c.onsuccess = () => { const r = c.result; if (r) { mem.set(r.key, r.value); r.continue(); } else res(); };
+        c.onerror = () => rej(c.error);
+      });
+      const keys = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(PFX)) keys.push(k); } } catch (e) {}
+      const move = keys.filter((k) => !mem.has(k)).map((k) => [k, ls.getItem(k)]).filter((x) => x[1] != null);
+      if (move.length) { await tx((s) => move.forEach(([k, v]) => s.put(v, k))); move.forEach(([k, v]) => mem.set(k, v)); }
+      keys.forEach((k) => ls.removeItem(k)); /* IndexedDB に入ったので localStorage の分は消して空ける */
+      STORE.idb = true;
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
+    } catch (e) { STORE.idb = false; }
+    start();
+  };
+})();
+</script>
+<script type="text/plain" id="mainScript">
 {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1249,30 +1300,31 @@ function fixNightStart0(n) {
 // 最初の利用者（id 'default'）は以前の版と同じ保存場所を使うので、これまでのデータはそのまま残る
 const UKEY = 'bpi-sleep-dev-users-v1';
 let users = null;
-try { users = JSON.parse(localStorage.getItem(UKEY) || 'null'); } catch (e) { users = null; }
+try { users = JSON.parse(STORE.getItem(UKEY) || 'null'); } catch (e) { users = null; }
 if (!users || !Array.isArray(users.list) || !users.list.length) users = { list: [{ id: 'default', name: '利用者1' }], cur: 'default' };
 if (!users.list.some((u) => u.id === users.cur)) users.cur = users.list[0].id;
-function saveUsers() { try { localStorage.setItem(UKEY, JSON.stringify(users)); } catch (e) {} }
+function saveUsers() { try { STORE.setItem(UKEY, JSON.stringify(users)); } catch (e) {} }
 const ukey = (base, id = users.cur) => (id === 'default' ? base : `${base}@${id}`);
 const curUser = () => users.list.find((u) => u.id === users.cur) || users.list[0];
 let KEY = ukey('bpi-sleep-dev-v1');
 let nights = [], current = null, appleData = null;
 const cache = new Map();
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ nights, current })); } catch (e) { status('ブラウザの保存容量が足りません。「データ保存」でファイルに保存し、古い夜を削除してください。'); } }
+function save() { try { STORE.setItem(KEY, JSON.stringify({ nights, current })); } catch (e) { status('ブラウザの保存容量が足りません。「データ保存」でファイルに保存し、古い夜を削除してください。'); } }
+STORE.onError = () => status('ブラウザに保存できませんでした（容量が足りない可能性があります）。「データ保存」でファイルに保存してください。');
 let AKEY = ukey('bpi-sleep-dev-apple-v1');
-try { localStorage.removeItem('bpi-sleep-remsens-v1'); } catch (e) {} // 廃止した REM 感度の設定
-function saveApple() { try { localStorage.setItem(AKEY, JSON.stringify(appleData)); } catch (e) { /* 容量超過などは無視 */ } }
-try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
+try { STORE.removeItem('bpi-sleep-remsens-v1'); } catch (e) {} // 廃止した REM 感度の設定
+function saveApple() { try { STORE.setItem(AKEY, JSON.stringify(appleData)); } catch (e) { /* 容量超過などは無視 */ } }
+try { const s = JSON.parse(STORE.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
 if (nights.map(fixNightStart).some(Boolean)) save();
-try { appleData = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch (e) { appleData = null; }
+try { appleData = JSON.parse(STORE.getItem(AKEY) || 'null'); } catch (e) { appleData = null; }
 // 利用者を切り替える: 保存場所を切り替えて、その人のデータを読み直す
 function switchUser(id) {
   if (!users.list.some((u) => u.id === id)) return;
   users.cur = id; saveUsers();
   KEY = ukey('bpi-sleep-dev-v1'); AKEY = ukey('bpi-sleep-dev-apple-v1');
   nights = []; current = null; appleData = null;
-  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
-  try { appleData = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch (e) { appleData = null; }
+  try { const s = JSON.parse(STORE.getItem(KEY) || 'null'); if (s) { nights = s.nights || []; current = s.current; } } catch (e) {}
+  try { appleData = JSON.parse(STORE.getItem(AKEY) || 'null'); } catch (e) { appleData = null; }
   nights.forEach(fixNightStart);
   cache.clear(); lastDeleted = null;
   renderUsers(); render();
@@ -1302,7 +1354,7 @@ function userDialog(kind) {
   const close = () => { ov.remove(); renderUsers(); };
   const ok = () => {
     if (kind === 'del') {
-      try { localStorage.removeItem(ukey('bpi-sleep-dev-v1')); localStorage.removeItem(ukey('bpi-sleep-dev-apple-v1')); } catch (e) {}
+      try { STORE.removeItem(ukey('bpi-sleep-dev-v1')); STORE.removeItem(ukey('bpi-sleep-dev-apple-v1')); } catch (e) {}
       const name = u.name; users.list = users.list.filter((x) => x.id !== u.id); ov.remove();
       switchUser(users.list[0].id); status(`利用者「${name}」を削除しました`); return;
     }
@@ -1333,7 +1385,7 @@ function newNight(parsed, name, day) {
   parsed = { ...parsed, rows };
   const t0 = rows[0].t, D = day != null ? day : nightDay(t0);
   const n = { id: String(D), name, t0, settings: parsed.settings, rows: parsed.rows, fw: '4.15',
-    thr: { ...BPI.DEFAULT_THR, SLP_ST: D + 22.5 * HOUR }, range: 'sleep', appleAssigned: null, skipped };
+    thr: { ...BPI.DEFAULT_THR, SLP_ST: D + 22.5 * HOUR }, range: 'sleep', judge: 'ai', appleAssigned: null, skipped }; /* ML判定を表示（12/24 から、BPI判定を選んだ夜（judge 'bpi'）以外はすべて ML判定。以前に保存した夜も含む） */
   if (day != null) n.day = day;
   return n;
 }
@@ -1579,7 +1631,7 @@ function replaceWithSaved(d, fname) {
   nights = d.nights.filter((n) => n && n.id && Array.isArray(n.rows)).sort((a, b) => a.t0 - b.t0); nights.forEach(fixNightStart);
   cache.clear(); lastDeleted = null;
   appleData = d.appleData || null;
-  try { if (appleData) saveApple(); else localStorage.removeItem(AKEY); } catch (e) {}
+  try { if (appleData) saveApple(); else STORE.removeItem(AKEY); } catch (e) {}
   current = nights.length ? nights[nights.length - 1].id : null;
   save(); render();
   status(`「${fname}」を読み込みました（${nights.length}夜${nights.length ? `：${fDs(nd(nights[0]))}〜${fDs(nd(nights[nights.length - 1]))}` : ''}）`);
@@ -2180,11 +2232,11 @@ function bpFor(n) {
   return bp.filter((b) => b[0] >= w0 && b[0] < w1);
 }
 function xRange(n, a) {
-  // 睡眠: 入眠の1時間前〜起床の1時間後（BPI判定。判定できない夜はML判定の入眠・起床）
+  // 睡眠: 入眠の1時間前〜起床の1時間後（ML判定。判定できない夜は BPI判定の入眠・起床。12/23）
   if (n.range !== 'all') {
     const ok = (v) => typeof v === 'number' && isFinite(v);
-    let on = a.res && a.res.onset, off = a.res && a.res.wake;
-    if (!ok(on) || !ok(off) || off <= on) { on = a.model && a.model.onset; off = a.model && a.model.wake; }
+    let on = a.model && a.model.onset, off = a.model && a.model.wake;
+    if (!ok(on) || !ok(off) || off <= on) { on = a.res && a.res.onset; off = a.res && a.res.wake; }
     if (ok(on) && ok(off) && off > on) return [iso(on - 1 * HOUR), iso(off + 1 * HOUR)];
   }
   // 全体: BPI データの範囲。血圧計の測定がその外にあれば、そこまで広げる
@@ -2264,7 +2316,7 @@ const THR = [['SLP_ST', '開始時刻', 30 * 60000], ['SLEEPIN', '入眠判定',
 function nightView(n) {
   const a = result(n), r = a.res, ap = a.apple, aps = ap && ap.summary;
   // 統計・降下度・変動指数は「BPI判定／ML判定」の選択に合わせる
-  const sAI = n.judge === 'ai' && a.statsAI ? a.statsAI : null;
+  const sAI = n.judge !== 'bpi' && a.statsAI ? a.statsAI : null;
   const st = sAI ? sAI.blocks : a.stats, W11 = sAI ? sAI.W11 : a.W11, X11 = sAI ? sAI.X11 : a.X11;
   const aplSleep = aps && aps.start != null ? (aps.end - aps.start) / 1000 : null;
   const head = `<div class="headline"><h2>${esc(dLab(n))}<span class="wd${ud(nd(n)).getUTCDay()}">(${WD[ud(nd(n)).getUTCDay()]})</span>　降下度 ${fP(st.AC.drop)}　変動指数 ${fN(BPI.isNum(W11) ? W11 : NaN)}</h2><span>${esc(n.name)}</span></div>`;
@@ -2274,7 +2326,7 @@ function nightView(n) {
   if (n.rtm) notes.unshift('リアルタイムモード（BPI_rtm_～）のデータです。睡眠判定の結果は参考で、集計には入れません。');
   const warn = (notes.length ? `<div class="warn">${notes.map(esc).join('<br>')}</div>` : '') + (r.onset == null && !n.rtm ? `<div class="warn">入眠時刻を判定できませんでした。「判定の設定」で判定開始時刻や閾値を調整してください。</div>` : '');
   // 入眠・起床・睡眠時間は「BPI判定／ML判定」の選択に合わせる
-  const jAI = n.judge === 'ai' && a.model, jLbl = jAI ? 'ML' : 'BPI';
+  const jAI = n.judge !== 'bpi' && a.model, jLbl = jAI ? 'ML' : 'BPI';
   const jOn = jAI ? a.model.onset : r.onset, jOff = jAI ? a.model.wake : r.wake;
   const jCm = jAI ? a.cmAI : (a.cm && a.cm.hasApple ? a.cm : null);
   const jSleep = jAI ? (jOn != null && jOff != null ? (jOff - jOn) / 1000 : null) : r.sleepSec;
@@ -2286,7 +2338,7 @@ function nightView(n) {
     ${kp('一致率', jCm ? fP(jCm.accValid, 0) + (appleRel(n, a) ? `<i class="relk rel-${appleRel(n, a).g}" title="Appleデータの信頼性">${appleRel(n, a).mark}</i>` : '') : '—', jCm ? `欠落含む ${fP(jCm.accAll, 0)}` : 'Apple未読込')}
   </div>`;
   const rng = (k, l) => `<button data-range="${k}" aria-pressed="${(n.range === 'all' ? 'all' : 'sleep') === k}">${l}</button>`;
-  const ctrl = `<div class="panel bar">${kpis}<div class="ctrl"><span class="lbl">表示範囲</span><span class="seg">${rng('all', '全体')}${rng('sleep', '睡眠')}</span><span class="lbl" style="margin-left:6px">睡眠判定</span><span class="seg"><button data-judge="bpi" aria-pressed="${n.judge !== 'ai'}">BPI判定</button><button data-judge="ai" aria-pressed="${n.judge === 'ai'}"${a.model ? '' : ' disabled title="脈拍が足りず推定できません"'}>ML判定</button></span></div>
+  const ctrl = `<div class="panel bar">${kpis}<div class="ctrl"><span class="lbl">表示範囲</span><span class="seg">${rng('all', '全体')}${rng('sleep', '睡眠')}</span><span class="lbl" style="margin-left:6px">睡眠判定</span><span class="seg"><button data-judge="bpi" aria-pressed="${n.judge === 'bpi' || !a.model}">BPI判定</button><button data-judge="ai" aria-pressed="${n.judge !== 'bpi' && !!a.model}"${a.model ? '' : ' disabled title="脈拍が足りず推定できません"'}>ML判定</button></span></div>
     <details class="set"><summary><span class="so">判定の設定</span><span class="sc">閉じる</span></summary><div class="setbody"><div class="thr">${THR.map(([k, l]) => `<div class="spin"><span>${l}<b class="num">${k === 'SLP_ST' ? fT(n.thr[k]) : fN(n.thr[k], k === 'WAKE' ? 0 : 1)}</b></span><button data-thr="${k}" data-d="-1" aria-label="${l}を下げる">−</button><button data-thr="${k}" data-d="1" aria-label="${l}を上げる">＋</button></div>`).join('')}</div>
     <div class="ctrl" style="margin-top:10px"><span class="lbl">CVRR2 の重み</span><span class="seg"><button data-baw="new" aria-pressed="${n.thr.BAw !== 'old'}">現行<span class="lg"> 0.5／0.3／0.1／0.1</span></button><button data-baw="old" aria-pressed="${n.thr.BAw === 'old'}">12/5以前<span class="lg"> 0.5／0.4／0.1／0</span></button></span><button class="seg rst" style="min-height:32px;padding:0 10px;cursor:pointer" data-reset="1">リセット</button></div></div></details></div>`;
   const charts = `<label class="memo"><b>メモ</b><textarea rows="2" data-memo="1" placeholder="（未記入）" aria-label="この夜のメモ">${esc(nightMemo(n))}</textarea></label>
@@ -2347,7 +2399,7 @@ function compareView(a, n) {
     ${a.apple ? tr('Apple κ', (x) => (x[6] == null ? '' : `<b>${fN(x[6], 2)}</b>`)) : ''}
     </tbody></table></div>`;
   // 判定 と Apple Watch の一致（「BPI判定／ML判定」の選択に合わせる）
-  const gAI = n.judge === 'ai' && a.cmAI, gcm = gAI ? a.cmAI : (a.cm && a.cm.hasApple ? a.cm : null), gl = gAI ? 'ML判定' : 'BPI判定';
+  const gAI = n.judge !== 'bpi' && a.cmAI, gcm = gAI ? a.cmAI : (a.cm && a.cm.hasApple ? a.cm : null), gl = gAI ? 'ML判定' : 'BPI判定';
   const gOn = gAI ? m.onset : r.onset, gOff = gAI ? m.wake : r.wake;
   const rl = appleRel(n, a);
   const sI = appleData && appleData.src && appleData.src.sleep;
@@ -2466,7 +2518,7 @@ function drawNight(n) {
   const sh = [], an = [];
   const add = (o) => { sh.push(o.shape); if (o.ann) an.push(o.ann); };
   // 入眠・起床の線は「BPI判定／ML判定」の選択に合わせる
-  const bAI = n.judge === 'ai' && a.model, bOn = bAI ? a.model.onset : r.onset, bOff = bAI ? a.model.wake : r.wake;
+  const bAI = n.judge !== 'bpi' && a.model, bOn = bAI ? a.model.onset : r.onset, bOff = bAI ? a.model.wake : r.wake;
   if (bOn != null) add(vline(iso(bOn), 50, 150, '#f0a531', '入眠'));
   if (bOff != null) add(vline(iso(bOff), 50, 150, '#f0a531', '起床'));
   // （入眠〜起床の範囲を示す矢印は 12/16 に削除）
@@ -2495,7 +2547,7 @@ function drawNight(n) {
   const BJ = col(c.BJ), BK = col(c.BK), BL = col(c.BL), BM = col(c.BM), BF = col(c.BF), BH = col(c.BH);
   // 睡眠判定（BPI判定／ML判定を切り替え）。Excel の睡眠判定グラフに合わせた配色
   const inTitle = (t) => ({ text: `<b>${t}</b>`, xref: 'paper', yref: 'paper', x: 0, y: 1.02, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 14 } });
-  const useAI = n.judge === 'ai' && a.model;
+  const useAI = n.judge !== 'bpi' && a.model;
   const hs = [], ha = []; const add2 = (o) => { hs.push(o.shape); if (o.ann) ha.push(o.ann); };
   const hOn = useAI ? a.model.onset : r.onset, hOff = useAI ? a.model.wake : r.wake;
   if (hOn != null) add2(vline(iso(hOn), 0, 4, '#c55a11', '入眠'));
