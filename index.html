@@ -1827,7 +1827,7 @@ function htmlLegend(plotId, legId, order) {
     const b = e.target.closest('button[data-i]'); if (!b) return;
     const off = !b.classList.contains('off'), idx = [];
     el.data.forEach((t, i) => { if (String(i) === b.dataset.i || (b.dataset.g && t.legendgroup === b.dataset.g)) idx.push(i); });
-    Plotly.restyle(el, { visible: off ? 'legendonly' : true }, idx); b.classList.toggle('off', off);
+    Plotly.restyle(el, { visible: off ? 'legendonly' : true }, idx); b.classList.toggle('off', off); hypFixPlot(el);
   };
 }
 // グラフ名の行に置く凡例（押すとその系列の表示・非表示を切り替え）。すべてのグラフ共通
@@ -1852,7 +1852,7 @@ function legendInto(el, lg, order) {
     const hide = !b.classList.contains('off'), idx = [];
     el.data.forEach((t, i) => { if (String(i) === b.dataset.i || (b.dataset.g && t.legendgroup === b.dataset.g)) idx.push(i); });
     const mem = LEG_OFF[el.id] || (LEG_OFF[el.id] = {}); idx.forEach((i) => { if (el.data[i].name) mem[el.data[i].name] = hide; }); // 描き直しでも表示／非表示を保つ
-    Plotly.restyle(el, { visible: hide ? 'legendonly' : true }, idx); b.classList.toggle('off', hide);
+    Plotly.restyle(el, { visible: hide ? 'legendonly' : true }, idx); b.classList.toggle('off', hide); hypFixPlot(el);
   };
   const fit = () => lg.classList.toggle('more', lg.scrollWidth > lg.clientWidth + 1 && lg.scrollLeft + lg.clientWidth < lg.scrollWidth - 2);
   lg.onscroll = fit; requestAnimationFrame(fit);
@@ -1994,7 +1994,7 @@ function bindTouch(el, area, onAxis) {
     if (e.touches.length === 0) g = null;
   }, { passive: false });
 }
-const plot = (id, data, layout) => { const el = document.getElementById(id); if (el) { const mem = LEG_OFF[id]; if (mem) data = data.map((t) => (t && t.name && mem[t.name] !== undefined ? { ...t, visible: mem[t.name] ? 'legendonly' : true } : t)); const L = baseLayout(layout); ['xaxis', 'yaxis', 'yaxis2'].forEach((k) => { if (L[k]) L[k] = JSON.parse(JSON.stringify(L[k])); }); ['yaxis', 'yaxis2'].forEach((k) => { if (L[k] && L[k].hoverformat === undefined) L[k].hoverformat = '.0f'; }); /* マウスを合わせたときの縦軸の値は四捨五入して整数で */ if (innerWidth <= 600) narrowLayout(L); const touch = useTouchUI(); const slot = document.querySelector(`[data-leg="${id}"]`); if (slot) L.showlegend = false; /* 凡例はグラフ名の行に HTML で */ if (touch) { L.dragmode = false; } /* 軸の設定をグラフごとに別の物にする（共有すると連動の判定が狂う） */ Plotly.react(el, data, L, { responsive: true, displaylogo: false, doubleClick: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'], displayModeBar: false /* 操作はグラフ上で行うので、右上の操作ボックスは出さない */ }); if (slot) legendInto(el, slot, LEG_ORDER[id]); el._xFull = null; if (xKind(el) === 'idx') { const r = xCur(el); if (r) el._xFull = r; } zoomOutOnReverseDrag(el); syncXOn(el); if (touch) attachTouch(el, L); else attachWheel(el); } };
+const plot = (id, data, layout) => { const el = document.getElementById(id); if (el) { const mem = LEG_OFF[id]; if (mem) data = data.map((t) => (t && t.name && mem[t.name] !== undefined ? { ...t, visible: mem[t.name] ? 'legendonly' : true } : t)); data = hypFixData(data); const L = baseLayout(layout); ['xaxis', 'yaxis', 'yaxis2'].forEach((k) => { if (L[k]) L[k] = JSON.parse(JSON.stringify(L[k])); }); ['yaxis', 'yaxis2'].forEach((k) => { if (L[k] && L[k].hoverformat === undefined) L[k].hoverformat = '.0f'; }); /* マウスを合わせたときの縦軸の値は四捨五入して整数で */ if (innerWidth <= 600) narrowLayout(L); const touch = useTouchUI(); const slot = document.querySelector(`[data-leg="${id}"]`); if (slot) L.showlegend = false; /* 凡例はグラフ名の行に HTML で */ if (touch) { L.dragmode = false; } /* 軸の設定をグラフごとに別の物にする（共有すると連動の判定が狂う） */ Plotly.react(el, data, L, { responsive: true, displaylogo: false, doubleClick: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'], displayModeBar: false /* 操作はグラフ上で行うので、右上の操作ボックスは出さない */ }); if (slot) legendInto(el, slot, LEG_ORDER[id]); el._xFull = null; if (xKind(el) === 'idx') { const r = xCur(el); if (r) el._xFull = r; } zoomOutOnReverseDrag(el); syncXOn(el); if (touch) attachTouch(el, L); else attachWheel(el); } };
 // ---------- PCのグラフ操作（マウス） ----------
 // ホイール: ページのスクロール　／　Shift＋ホイール（またはトラックパッドの横スクロール）: 時刻を移動
 // 縦軸（左の目盛り）の上でホイール: 縦軸を移動
@@ -2447,6 +2447,21 @@ function drawCompare(a, x, xa) {
         { text: '<b>睡眠ステージの比較</b>', xref: 'paper', yref: 'paper', x: 0, y: 1.02, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 14 } }] });
 }
 
+/* つなぎの線（縦線）: 凡例で隠した段には線を引かない（12/25）。segs: [始まり, 終わり, 段, 次の段] の並び、hid: 隠している段 */
+const HYP_LV = { '覚醒': 4, 'REM': 3, 'CORE': 2, 'DEEP': 1 };
+function hypConnXY(segs, hid, yo) {
+  const x = [], y = [];
+  for (const [x0, x1, L, nx] of segs) { if (hid.has(L)) continue; x.push(x0, x1); y.push(L + yo, L + yo); if (nx == null || hid.has(nx)) { x.push(null); y.push(null); } }
+  return { x, y };
+}
+function hypHidden(data) { const h = new Set(); (data || []).forEach((t) => { if (t && HYP_LV[t.name] && (t.visible === 'legendonly' || t.visible === false)) h.add(HYP_LV[t.name]); }); return h; }
+function hypFixData(data) { if (!data.some((t) => t && t.meta && t.meta.hypSegs)) return data; const h = hypHidden(data); return data.map((t) => (t && t.meta && t.meta.hypSegs ? { ...t, ...hypConnXY(t.meta.hypSegs, h, t.meta.yOff || 0) } : t)); }
+function hypFixPlot(el) {
+  if (!el || !el.data || !el.data.some((t) => t.meta && t.meta.hypSegs)) return;
+  const h = hypHidden(el.data), idx = [], xs = [], ys = [];
+  el.data.forEach((t, i) => { if (t.meta && t.meta.hypSegs) { const r = hypConnXY(t.meta.hypSegs, h, t.meta.yOff || 0); idx.push(i); xs.push(r.x); ys.push(r.y); } });
+  Plotly.restyle(el, { x: xs, y: ys }, idx);
+}
 // 睡眠ステージをヒプノグラム風に: 各ステージを太い横帯、ステージの切り替わりは細い縦線でつなぐ
 // t: 時刻（ミリ秒）の配列, lev: 各時刻の段（1=DEEP 2=CORE 3=REM 4=覚醒, null=なし）, yaxis: 'y' か 'y2', perLv: 1段あたりの高さ（px）
 function hypTraces(t, lev, yaxis, perLv, msPx, yOff = 0, linkColor = 'rgba(255,255,255,.28)') {
@@ -2455,7 +2470,7 @@ function hypTraces(t, lev, yaxis, perLv, msPx, yOff = 0, linkColor = 'rgba(255,2
   const lw = Math.max(4, Math.min(16, Math.round(perLv * 0.62))); // 帯の太さ（px）
   const hh = lw / 2 / perLv, RP = 2.5; // 帯の半分の高さ（段の単位）、角の丸み（px）
   const nm = { 4: '覚醒', 3: 'REM', 2: 'CORE', 1: 'DEEP' }, cl = { 4: STAGES[0][2], 3: STAGES[1][2], 2: STAGES[2][2], 1: STAGES[3][2] };
-  const bx = { 1: [], 2: [], 3: [], 4: [] }, by = { 1: [], 2: [], 3: [], 4: [] }, cx = [], cy = [];
+  const bx = { 1: [], 2: [], 3: [], 4: [] }, by = { 1: [], 2: [], 3: [], 4: [] }, segs = [];
   // 角だけ少し丸い四角（塗りつぶしの多角形）。角は 1/4 円を 3 点で近似
   const box = (L, x0, x1) => {
     const rx = Math.min(RP * (msPx || 0), (x1 - x0) / 2), ry = Math.min(RP / perLv, hh), y0 = L - hh, y1 = L + hh;
@@ -2470,12 +2485,12 @@ function hypTraces(t, lev, yaxis, perLv, msPx, yOff = 0, linkColor = 'rgba(255,2
     const end = j + 1 < N && t[j + 1] - t[j] <= gap ? t[j + 1] : t[j] + dt;
     box(L, t[i], end);
     // つなぎの線（段から次の段へ）
-    cx.push(iso(t[i]), iso(end)); cy.push(L + yOff, L + yOff);
     const nx = j + 1 < N && t[j + 1] - t[j] <= gap ? lev[j + 1] : null;
-    if (nx == null) { cx.push(null); cy.push(null); }
+    segs.push([iso(t[i]), iso(end), L, nx]);
     i = j + 1;
   }
-  const tr = [{ name: '', showlegend: false, hoverinfo: 'skip', x: cx, y: cy, mode: 'lines', line: { color: linkColor, width: 0.8, shape: 'hv' }, yaxis }];
+  const yo = yOff, cxy = hypConnXY(segs, new Set(), yo);
+  const tr = [{ name: '', showlegend: false, hoverinfo: 'skip', x: cxy.x, y: cxy.y, meta: { hypSegs: segs, yOff: yo }, mode: 'lines', line: { color: linkColor, width: 0.8, shape: 'hv' }, yaxis }];
   [4, 3, 2, 1].forEach((L) => tr.push({ name: nm[L], x: bx[L], y: by[L], mode: 'lines', fill: 'toself', fillcolor: cl[L], line: { color: cl[L], width: 0 }, connectgaps: false, hoveron: 'points+fills', yaxis, hovertemplate: `${nm[L]}　%{x|%H:%M}<extra></extra>` }));
   return tr;
 }
