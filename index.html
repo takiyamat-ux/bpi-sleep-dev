@@ -30,6 +30,9 @@ button,input,select{font:inherit;color:inherit}
 button:focus-visible,input:focus-visible,label:focus-within{outline:2px solid var(--amber);outline-offset:2px}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#view.swp{transition:transform .19s ease,opacity .19s ease}
+#swpBadge{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%) scale(.9);background:rgba(20,20,30,.82);color:#fff;font-size:20px;font-weight:700;padding:10px 22px;border-radius:14px;pointer-events:none;opacity:0;transition:opacity .25s ease,transform .25s ease;z-index:60}
+#swpBadge.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
 </style>
 </head>
 <body>
@@ -1695,6 +1698,15 @@ function renderTabs() {
   t.unshift('<button class="tab thelp" data-help="1" title="タブの使い方" aria-label="タブの使い方">?</button>'); // タブのヘルプ（左端）
   if (sleepNights().length > 1) t.splice(1, 0, `<button class="tab" role="tab" data-id="sum" aria-selected="${current === 'sum'}">集計</button>`);
   $('#tabs').innerHTML = t.join('');
+  /* 選んでいる夜が変わったら、タブの列を横に動かして、選んでいるタブが画面の中央に来るようにする（スワイプで夜を切り替えたときも。12/25） */
+  if (renderTabs.cur !== current) {
+    const first = renderTabs.cur === undefined; renderTabs.cur = current;
+    requestAnimationFrame(() => {
+      const bar = $('#tabs'), tb = bar && bar.querySelector('.tab[aria-selected="true"]'); if (!tb) return;
+      const left = tb.offsetLeft - bar.offsetLeft - (bar.clientWidth - tb.offsetWidth) / 2;
+      bar.scrollTo({ left: Math.max(0, left), behavior: first ? 'auto' : 'smooth' });
+    });
+  }
 }
 function disarm() { if (delArm) { delArm = null; clearTimeout(delTimer); renderTabs(); } }
 // タブを長押し（0.6秒）すると、日付の後ろに文字を足せる（日付は変えられない）。文字のあるタブは集計・推移・バランスに入れない
@@ -2748,6 +2760,72 @@ function render() {
   try { v.innerHTML = nightView(n); drawNight(n); }
   catch (e) { v.innerHTML = `<div class="empty"><b>このデータを解析できませんでした</b>${esc(e.message)}</div>`; console.error(e); }
 }
+/* スマホ: グラフ以外（スコア・バランス・睡眠分析など）を左右にスワイプすると、その位置のまま隣の夜に切り替える（12/25）。
+   タブと同じ並び（左が新しい日付）で、左へスワイプ＝右隣（前の日）、右へスワイプ＝左隣（次の日）。rtm と集計のタブは対象外。
+   指に合わせて画面が少し動き、切り替えるときは横に滑って入れ替わる。切り替えた夜の日付を画面中央に一瞬出す */
+(() => {
+  const v = $('#view');
+  const order = () => nights.filter((n) => !n.rtm).sort((p, q) => nd(q) - nd(p) || (p.label ? 1 : 0) - (q.label ? 1 : 0) || q.t0 - p.t0);
+  const skip = (el) => !!el.closest('.plot, .tablewrap.hscroll, .leg, .seg, input, select, textarea, .slpov, .clkov, .rawov, [data-noswipe]');
+  let st = null;
+  const badge = (txt) => {
+    let b = document.getElementById('swpBadge');
+    if (!b) { b = document.createElement('div'); b.id = 'swpBadge'; document.body.appendChild(b); }
+    b.textContent = txt; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+    clearTimeout(badge.t); badge.t = setTimeout(() => b.classList.remove('show'), 900);
+  };
+  const reset = (anim) => { v.classList.toggle('swp', !!anim); v.style.transform = ''; v.style.opacity = ''; };
+  const begin = (x, y, target) => {
+    st = null;
+    if (current === 'sum' || skip(target)) return;
+    const n = nights.find((q) => q.id === current); if (!n || n.rtm) return;
+    st = { x, y, dir: 0 };
+  };
+  v.addEventListener('touchstart', (e) => { if (e.touches.length !== 1) { st = null; return; } begin(e.touches[0].clientX, e.touches[0].clientY, e.target); }, { passive: true });
+  v.addEventListener('touchmove', (e) => { move(e.touches[0].clientX, e.touches[0].clientY, e); }, { passive: false });
+  v.addEventListener('touchend', () => end());
+  /* パソコンで開いたスマホ表示のデモ（デモの枠の中）では、マウスで左右にドラッグしても切り替える */
+  if (location.href === 'about:srcdoc') {
+    v.addEventListener('mousedown', (e) => { if (e.button === 0) begin(e.clientX, e.clientY, e.target); });
+    addEventListener('mousemove', (e) => { if (st) move(e.clientX, e.clientY, e); });
+    addEventListener('mouseup', () => { if (st) end(); });
+    v.addEventListener('click', (e) => { if (Date.now() - (end.at || 0) < 300) { e.stopPropagation(); e.preventDefault(); } }, true); /* ドラッグのあとのクリックは無視 */
+  }
+  function move(cx, cy, e) {
+    if (!st) return;
+    const dx = cx - st.x, dy = cy - st.y;
+    if (!st.dir) { if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return; st.dir = Math.abs(dx) > Math.abs(dy) * 1.5 ? 1 : -1; }
+    if (st.dir !== 1) return;
+    e.preventDefault();
+    const list = order(), i = list.findIndex((n) => n.id === current), nb = list[dx < 0 ? i + 1 : i - 1];
+    const k = nb ? 0.6 : 0.2; /* 隣の夜がないときは少しだけ動く */
+    v.classList.remove('swp'); v.style.transform = `translateX(${dx * k}px)`; v.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / innerWidth * (nb ? 0.8 : 0.3)));
+    st.dx = dx;
+  }
+  function end() {
+    if (!st || st.dir !== 1) { st = null; return; }
+    end.at = Date.now();
+    const dx = st.dx || 0; st = null;
+    const list = order(), i = list.findIndex((n) => n.id === current), nb = list[dx < 0 ? i + 1 : i - 1];
+    if (Math.abs(dx) < 60 || !nb) {
+      reset(true);
+      if (Math.abs(dx) >= 60 && !nb) status(dx < 0 ? 'これより前の夜はありません' : 'これより新しい夜はありません');
+      return;
+    }
+    const sgn = dx < 0 ? -1 : 1, W = innerWidth, sc = document.scrollingElement || document.documentElement, y = sc.scrollTop;
+    v.classList.add('swp'); v.style.transform = `translateX(${sgn * W}px)`; v.style.opacity = '0';
+    setTimeout(() => {
+      current = nb.id; save();
+      v.classList.remove('swp'); v.style.transform = `translateX(${-sgn * W * 0.6}px)`; v.style.opacity = '0';
+      render(); sc.scrollTop = y;
+      badge(dLab(nb));
+      requestAnimationFrame(() => { sc.scrollTop = y; reset(true); requestAnimationFrame(() => { sc.scrollTop = y; }); });
+      setTimeout(() => { if (Math.abs(sc.scrollTop - y) > 2) sc.scrollTop = y; }, 350);
+    }, 190);
+  }
+  v.addEventListener('touchcancel', () => { if (st && st.dir === 1) reset(true); st = null; });
+  v.addEventListener('transitionend', () => v.classList.remove('swp'));
+})();
 $('#view').addEventListener('click', (e) => {
   const n = nights.find((x) => x.id === current); if (!n) return;
   if (e.target.closest('[data-raw]')) { showRaw(n); return; }
